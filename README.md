@@ -2,6 +2,8 @@
 
 A headless engineering journal and document workspace for developers and agents. Keep the failed test, the correction and the reason a decision changed, even when no commit was made. Recover confirmed history from another computer without having the old checkout or asking the assistant to write a summary.
 
+[Illustrated feature guide (PDF, 4 pages)](docs/trusticanum-features.pdf) · Follow a failed rollout from the first command to a handoff on another machine.
+
 ## Start headless · 1.0.0-rc.3
 
 **Release candidate, not stable.** Upgrade a copy before moving live data. [How to verify an upgrade, a new machine and a restore](docs/release-checks.md) · [Human and agent action checks](docs/release-checks.md#human-and-agent-action-checks).

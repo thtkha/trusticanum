@@ -1,0 +1,27 @@
+.pdf-markup-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+.pdf-markup-tools .icon-btn { padding: 0; }
+.pdf-markup-tools .icon-btn[aria-pressed="true"] { background: var(--accent-wash); }
+
+.pdf-drawing-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.pdf-drawing-target { filter: drop-shadow(0 0 2px #783c23); }
+.pdf-reader-scroll[data-markup-tool="select"] .pdf-note-mark { pointer-events: visiblePainted; cursor: help; }
+.pdf-reader-scroll[data-markup-tool]:not([data-markup-tool="select"]):not([data-markup-tool="highlight"]) .pdf-page {
+  touch-action: none;
+  cursor: crosshair;
+}
+.pdf-reader-scroll[data-markup-tool]:not([data-markup-tool="select"]):not([data-markup-tool="highlight"]) .pdf-text-layer {
+  pointer-events: none;
+}
+.pdf-reader-scroll[data-markup-tool="eraser"] .pdf-page { cursor: cell; }

@@ -1,0 +1,67 @@
+.highlight-color-button { padding: 0; }
+.highlight-color-swatch {
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+
+.highlight-color-picker {
+  --color-picker-width: 172px;
+  position: fixed;
+  inset: auto;
+  top: clamp(8px, var(--color-trigger-bottom) + 6px, 100dvh - 258px);
+  left: clamp(8px, var(--color-trigger-end) - var(--color-picker-width), 100vw - var(--color-picker-width) - 8px);
+  margin: 0;
+  width: var(--color-picker-width);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 5px 16px var(--shadow);
+  font-size: 11px;
+}
+.highlight-color-picker::backdrop { background: transparent; }
+
+.highlight-color-presets { display: flex; justify-content: space-between; margin-bottom: 5px; }
+.highlight-color-presets .icon-btn { width: 25px; height: 25px; padding: 0; }
+.highlight-color-presets .icon-btn[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+
+.highlight-color-wheel {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  margin: 2px auto 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, #fff, #fff0),
+    conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.highlight-color-shade, .highlight-color-marker { position: absolute; pointer-events: none; }
+.highlight-color-shade { inset: 0; border-radius: inherit; background: #000; }
+.highlight-color-marker {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #222;
+  transform: translate(-50%, -50%);
+}
+
+.highlight-color-brightness { display: flex; flex-direction: column; }
+.highlight-color-brightness input { margin: 3px 0 7px; accent-color: var(--accent); }
+.highlight-color-controls, .highlight-color-hex { display: flex; align-items: center; gap: 6px; }
+.highlight-color-hex { min-width: 0; }
+.highlight-color-controls .icon-btn { width: 25px; height: 25px; }
+.highlight-color-hex input {
+  min-width: 0;
+  width: 100%;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--input);
+  font-family: monospace;
+}

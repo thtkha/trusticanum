@@ -1,0 +1,61 @@
+.note-editor { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.note-editor .note-input[hidden] { display: none; }
+.note-editor .editor-tools { flex-wrap: wrap; }
+.note-view-actions { display: flex; align-items: center; gap: 5px; }
+.note-view-actions [aria-pressed="true"] { background: var(--accent-wash); color: var(--accent-deep); }
+
+.markdown-preview {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: auto;
+  padding: 20px max(16px, calc((100% - 70ch) / 2));
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font: 15px/1.65 Georgia, serif;
+}
+
+.markdown-preview:focus-visible { outline-offset: -3px; }
+.markdown-preview > div + div, .markdown-preview blockquote > * + * { margin-top: 0.9em; }
+.markdown-preview :is(h1, h2, h3, h4, h5, h6) { line-height: 1.25; }
+.markdown-preview h1 { font-size: 1.8em; }
+.markdown-preview h2 { font-size: 1.45em; }
+.markdown-preview h3 { font-size: 1.2em; }
+.markdown-preview :is(h4, h5, h6) { font-size: 1em; }
+.markdown-preview :is(ul, ol) { margin: 0; padding-inline-start: 1.5em; }
+.markdown-preview li + li { margin-top: 0.15em; }
+.markdown-preview li input { margin-inline-end: 0.45em; }
+.markdown-preview blockquote {
+  margin: 0;
+  padding: 0.25em 0 0.25em 0.85em;
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+}
+.markdown-preview code { font: 0.87em/1.55 ui-monospace, monospace; }
+.markdown-preview :not(pre) > code { padding: 0.1em 0.3em; border-radius: 3px; background: var(--panel); }
+.markdown-preview pre {
+  margin: 0;
+  padding: 11px 13px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+}
+.markdown-preview hr { border: 0; border-top: 1px solid var(--border); }
+.markdown-table { overflow: auto; }
+.markdown-table table { width: 100%; border-collapse: collapse; }
+.markdown-table :is(th, td) { padding: 0.3em 0.55em; border: 1px solid var(--border); text-align: start; }
+.markdown-table th { background: var(--panel); }
+.markdown-link { padding: 0; border: 0; background: transparent; color: var(--accent-deep); font: inherit; text-decoration: underline; }
+.markdown-citation { display: inline-flex; align-items: baseline; gap: 2px; max-width: 100%; }
+.markdown-citation-remove { flex: 0 0 auto; align-self: center; display: inline-grid; place-items: center;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); }
+.markdown-citation-remove:hover, .markdown-citation-remove:focus-visible { background: var(--accent-wash); color: var(--accent-deep); }
+.markdown-editable { border-radius: 2px; cursor: text; white-space: pre-wrap; }
+.markdown-editable:empty { display: inline-block; min-width: 2em; min-height: 1em; vertical-align: text-bottom; }
+.markdown-editable:focus { outline: 1px solid var(--accent); outline-offset: 3px; }
+.markdown-reference[title] { text-decoration: underline dotted; }
+.markdown-math { white-space: pre-wrap; }
+.markdown-math math { font-family: "STIX Two Math", "Cambria Math", "Noto Sans Math", "DejaVu Math TeX Gyre", math; }
+.markdown-math mtext { font-family: Georgia, serif; }
+.markdown-math-display { display: block; max-width: 100%; margin-block: 0.4em; overflow-x: auto; }

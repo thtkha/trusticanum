@@ -1,0 +1,26 @@
+.file-drop-overlay {
+  position: fixed;
+  z-index: 20;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: var(--backdrop);
+  pointer-events: none;
+}
+
+.file-drop-prompt {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 4px 20px var(--shadow);
+}
+
+.file-drop-prompt svg { width: 23px; height: 23px; color: var(--accent); }
+.file-drop-prompt strong { font-size: 15px; }
+.file-drop-prompt span { color: var(--muted); font-size: 12px; }

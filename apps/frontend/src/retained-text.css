@@ -1,0 +1,4 @@
+.recall-record dd { margin: 0; white-space: pre-wrap; user-select: text; overflow-wrap: anywhere; }
+.recall-record dt { margin: 14px 0 4px; text-transform: capitalize; color: var(--muted); font-size: 12px; font-weight: 600; }
+.recall-record summary { cursor: pointer; color: var(--accent-deep); }
+.recall-record code { display: block; padding-block: 4px; font-size: 12px; }

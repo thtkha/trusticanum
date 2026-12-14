@@ -1,0 +1,17 @@
+pub mod citations;
+pub mod git_evidence;
+pub mod host;
+pub mod journal;
+pub use journal::handoff;
+pub mod library;
+pub mod lock;
+pub mod mcp;
+pub mod portable;
+pub mod project_tree;
+pub mod projects;
+pub mod recall;
+pub mod research;
+pub mod search;
+pub mod semantic;
+pub mod semantic_job;
+pub mod workspace;

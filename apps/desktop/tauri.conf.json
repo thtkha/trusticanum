@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Trusticanum",
+  "identifier": "org.rustyknowledge.workspace",
+  "version": "1.0.0-rc.3",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Trusticanum",
+        "width": 1440,
+        "height": 960,
+        "minWidth": 760,
+        "minHeight": 620
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'",
+      "capabilities": [
+        {
+          "identifier": "native-file-drop",
+          "description": "Lets the workspace receive native file drop and import status events.",
+          "local": true,
+          "windows": ["main"],
+          "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png"],
+    "resources": {
+      "math-core.LICENSE": "math-core.LICENSE",
+      "source-highlighting.LICENSE": "source-highlighting.LICENSE",
+      "../../models/BGE-small-LICENSE": "BGE-small-LICENSE",
+      "../../models/BGE-small-NOTICE.md": "BGE-small-NOTICE.md"
+    }
+  }
+}

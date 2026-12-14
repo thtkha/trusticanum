@@ -1,0 +1,15 @@
+.semantic-search-status {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 25px;
+  height: 25px;
+  color: var(--muted);
+}
+.semantic-search-status svg { width: 15px; height: 15px; }
+.semantic-search-status[data-ready="true"] { color: var(--accent); }
+.search-mode-notice { padding: 6px 12px; color: var(--muted); border-bottom: 1px solid var(--border); font-size: 11px; }
+
+@media (max-width: 760px) {
+  .search-bar { gap: 5px; padding-inline: 8px; }
+  .search-bar .icon-btn { width: 23px; }
+}

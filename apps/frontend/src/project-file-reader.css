@@ -1,0 +1,21 @@
+.project-file-reader { flex: 1; }
+.project-file-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 20px 16px;
+  overflow: auto;
+  tab-size: 4;
+  font: 13px/1.65 "SFMono-Regular", Consolas, monospace;
+}
+.project-file-text:focus-visible { outline-offset: -3px; }
+.project-file-preview-limit {
+  margin: 0;
+  padding: 7px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.project-file-token { color: var(--token-light); }
+:root[data-theme="dark"] .project-file-token { color: var(--token-dark); }

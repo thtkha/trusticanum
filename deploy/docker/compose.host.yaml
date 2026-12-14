@@ -1,0 +1,9 @@
+# Optional Linux fallback for hosts without bridge/veth support.
+# Apply AFTER compose.yaml. The server itself binds to loopback in host mode.
+services:
+  server:
+    network_mode: host
+    ports: !reset []
+    environment:
+      TRUSTICANUM_NETWORK: loopback
+      TRUSTICANUM_PORT: "${TRUSTICANUM_PORT:-18443}"

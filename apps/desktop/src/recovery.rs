@@ -1,0 +1,279 @@
+//! Library migration is owner-initiated. No IPC argument selects an arbitrary
+//! upload source, restore destination, or filesystem path to open.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::RwLockReadGuard;
+
+use anyhow::{Context, Result, ensure};
+use rusty_knowledge::journal::{
+    Journal,
+    https::{Overview, Snapshot},
+};
+use rusty_knowledge::portable::{self, LocalReview, Policy, Preview};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use super::{CommandResult, DesktopState, run_blocking, write_json};
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    path: PathBuf,
+    sha256: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct SavedLibrary {
+    id: String,
+    path: PathBuf,
+    sha256: Option<String>,
+    active: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct Restoration {
+    library: SavedLibrary,
+    preview: Preview,
+}
+
+impl Entry {
+    fn view(&self, index: usize, active: &Path) -> SavedLibrary {
+        SavedLibrary {
+            id: format!("library-{index}"),
+            path: self.path.clone(),
+            sha256: self.sha256.clone(),
+            active: self.path == active,
+        }
+    }
+}
+
+fn journal() -> Result<Journal> {
+    Journal::open(&Journal::default_directory()?)
+}
+
+impl DesktopState {
+    fn current_root(&self, expected: Option<&Path>) -> Result<RwLockReadGuard<'_, PathBuf>> {
+        let path = self
+            .library
+            .read()
+            .map_err(|_| anyhow::anyhow!("Cannot read current library"))?;
+        ensure!(
+            expected.is_none_or(|value| value == path.as_path()) && path.canonicalize()? == *path,
+            "The library changed. Review the open library again."
+        );
+        Ok(path)
+    }
+
+    fn catalog_path(&self) -> PathBuf {
+        self.preferences.with_file_name("recovery-libraries.json")
+    }
+
+    fn catalog(&self, current: &Path) -> Result<Vec<Entry>> {
+        let path = self.catalog_path();
+        let mut entries: Vec<Entry> = match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                ensure!(
+                    meta.is_file() && meta.len() <= super::MAX_SESSION_STORE_BYTES,
+                    "Invalid library catalog"
+                );
+                serde_json::from_slice(&fs::read(path)?)
+                    .context("Read the recovery library catalog")?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        if !entries.iter().any(|e| e.path == current) {
+            entries.push(Entry {
+                path: current.to_owned(),
+                sha256: None,
+            });
+        }
+        Ok(entries)
+    }
+
+    fn catalog_views(&self) -> Result<Vec<SavedLibrary>> {
+        let current = self.current_root(None)?;
+        Ok(self
+            .catalog(&current)?
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| entry.view(index, &current))
+            .collect())
+    }
+
+    fn remember_copy(&self, path: PathBuf, digest: String) -> Result<SavedLibrary> {
+        let current = self.current_root(None)?;
+        let store = self.catalog_path();
+        fs::create_dir_all(store.parent().context("No library settings directory")?)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(store.with_extension("lock"))?;
+        lock.try_lock()
+            .context("Another library recovery is completing")?;
+        let mut catalog = self.catalog(&current)?;
+        let copy = Entry {
+            path,
+            sha256: Some(digest),
+        };
+        let view = copy.view(catalog.len(), &current);
+        catalog.push(copy);
+        ensure!(
+            serde_json::to_vec(&catalog)?.len() as u64 <= super::MAX_SESSION_STORE_BYTES,
+            "The recovery library catalog is full"
+        );
+        write_json(&store, &catalog)?;
+        Ok(view)
+    }
+
+    fn switch_to(&self, id: &str, expected: &Path) -> Result<()> {
+        let copy = self
+            .catalog_views()?
+            .into_iter()
+            .find(|it| it.id == id && !it.active)
+            .context("Choose an existing library from the recovery list")?;
+        self.select_checked(&copy.path, Some(expected))?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub(super) async fn recovery_overview(server_id: String) -> CommandResult<Overview> {
+    run_blocking(move || journal()?.recovery_overview(&server_id)).await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_preview(
+    app: AppHandle,
+    library_path: PathBuf,
+    policy: Policy,
+) -> CommandResult<LocalReview> {
+    run_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let current = state.current_root(Some(&library_path))?;
+        portable::review(&current, &policy)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_publish(
+    app: AppHandle,
+    server_id: String,
+    library_path: PathBuf,
+    policy: Policy,
+    reviewed_hash: String,
+    base: Option<String>,
+) -> CommandResult<Snapshot> {
+    run_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let current = state.current_root(Some(&library_path))?;
+        journal()?.publish_library(
+            &server_id,
+            &current,
+            &policy,
+            &reviewed_hash,
+            base.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_restore(
+    app: AppHandle,
+    server_id: String,
+    snapshot: String,
+) -> CommandResult<Restoration> {
+    run_blocking(move || {
+        let root = app.path().app_local_data_dir()?.join("recovered-libraries");
+        fs::create_dir_all(&root)?;
+        ensure!(
+            root.is_absolute() && root.canonicalize()? == root,
+            "Invalid recovery storage"
+        );
+        // Random, private, and not a child of either library. Download, verify
+        // and rebuild the copy before it can appear in the switcher.
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("recovery-").rand_bytes(16);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let stage = builder.tempdir_in(root)?;
+        let copy = stage.path().join("library");
+        let preview = journal()?.recover_library(&server_id, &snapshot, &copy)?;
+        let _dir = stage.keep();
+        let library = app
+            .state::<DesktopState>()
+            .remember_copy(copy.clone(), snapshot)
+            .with_context(|| {
+                format!(
+                    "Verified copy retained at {} but not added to the switcher",
+                    copy.display()
+                )
+            })?;
+        Ok(Restoration { library, preview })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_libraries(app: AppHandle) -> CommandResult<Vec<SavedLibrary>> {
+    run_blocking(move || app.state::<DesktopState>().catalog_views()).await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_open(
+    app: AppHandle,
+    id: String,
+    library_path: PathBuf,
+) -> CommandResult<()> {
+    run_blocking(move || app.state::<DesktopState>().switch_to(&id, &library_path)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusty_knowledge::workspace::Workspace;
+    use std::sync::{RwLock, atomic::AtomicBool};
+
+    #[test]
+    fn inspected_copy_is_separate_and_switch_is_reversible_and_guarded() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let original = tmp.path().join("original");
+        let recovered = tmp.path().join("recovered");
+        Workspace::init(&original)?;
+        Workspace::init(&recovered)?;
+        let state = DesktopState {
+            library: RwLock::new(original.clone()),
+            preferences: tmp.path().join("preferences/library.json"),
+            importing_drop: AtomicBool::new(false),
+        };
+        let view = state.remember_copy(recovered.clone(), "a".repeat(64))?;
+        assert!(!view.active);
+        assert!(state.current_root(Some(&recovered)).is_err());
+        assert!(state.switch_to(&view.id, &recovered).is_err());
+        assert!(
+            state
+                .switch_to(recovered.to_str().unwrap(), &original)
+                .is_err()
+        );
+        assert!(!state.preferences.exists());
+        state.switch_to(&view.id, &original)?;
+        assert_eq!(
+            serde_json::from_slice::<PathBuf>(&fs::read(&state.preferences)?)?,
+            recovered
+        );
+        let known = state.catalog_views()?;
+        assert_eq!(known.len(), 2);
+        assert!(!known[0].active && known[1].active);
+        state.switch_to(&known[0].id, &recovered)?;
+        fs::rename(&recovered, tmp.path().join("removed"))?;
+        assert!(state.switch_to(&view.id, &original).is_err());
+        assert!(!recovered.exists());
+        assert_eq!(*state.current_root(None)?, original);
+        Ok(())
+    }
+}

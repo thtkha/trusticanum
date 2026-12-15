@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { FileClock } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { explain } from "./client";
 import type { JournalStatus, TranscriptFork } from "./history-client";
 
@@ -35,6 +35,9 @@ export function TranscriptImport({ status, busy, onBusy }: {
   const [review, setReview] = useState<Review>();
   const [error, setError] = useState("");
   const [report, setReport] = useState<Report>();
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const filePicker = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
   const folders = status.routes.filter(route => route.project_id !== null);
   const folder = projectPath || (folders.length === 1 ? folders[0].path : "");
   const eligible = !!folder && folders.some(route => route.path === folder) && !status.paused;
@@ -84,10 +87,10 @@ export function TranscriptImport({ status, busy, onBusy }: {
         </div>
         {writable && <label className="history-check"><input type="checkbox" checked={publish} disabled={busy}
           onChange={event => setPublish(event.target.checked)} /> Also send this session to {status.workspace_id}, including any previously local entries</label>}
-        <button type="button" className="button button-outline" disabled={blocked}
+        <button type="button" className="button button-outline" ref={filePicker} disabled={blocked}
           onClick={() => void choose()}>Choose transcript to review…</button>
       </> : <div className="activity-review">
-        <h3>Review import · {review.provider === "codex" ? "Codex" : "Claude Code"}</h3>
+        <h3 ref={reviewHeading} tabIndex={-1}>Review import · {review.provider === "codex" ? "Codex" : "Claude Code"}</h3>
         <p><code>{review.file}</code> → <code>{review.folder}</code></p>
         <p>{new Date(review.first_source_ms).toLocaleString()} – {new Date(review.last_source_ms).toLocaleString()} · session <code>{review.session_id}</code></p>
         <p>{review.event_count} {review.fork ? "branch events" : "supported events"} · {review.already_present} already imported · {review.skipped_lines} skipped lines · {review.redacted_events} events with redactions.</p>
@@ -102,7 +105,10 @@ export function TranscriptImport({ status, busy, onBusy }: {
         <div className="activity-buttons">
           <button type="button" className="button button-primary" disabled={blocked || !review.publish_to && !review.new_complete_turns && review.event_count === review.already_present}
             onClick={() => void apply(review)}>{review.publish_to ? "Import and send" : "Import on this device"}</button>
-          <button type="button" className="button button-outline" disabled={busy} onClick={() => setReview(undefined)}>Cancel</button>
+          <button type="button" className="button button-outline" disabled={busy} onClick={() => {
+            setReview(undefined);
+            requestAnimationFrame(() => filePicker.current?.focus());
+          }}>Cancel</button>
         </div>
       </div>}
       {error && <p role="alert" className="activity-warning">{error}</p>}

@@ -1,9 +1,9 @@
-import { Archive, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
+import { Archive, FileCheck2, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { explain } from "./client";
 import type { JournalStatus } from "./history-client";
 import {
-  recoveryClient, type Policy, type Preview, type Protection, type RecoveryOverview, type SavedLibrary, type Snapshot, type VersionPreview,
+  recoveryClient, type Policy, type Preview, type Protection, type RecoveryOverview, type SavedLibrary, type Snapshot, type SnapshotFile, type VersionPreview,
 } from "./recovery-client";
 import "./library-recovery.css";
 
@@ -159,6 +159,7 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
   const [previewPolicy, setPreviewPolicy] = useState<Policy>();
   const [reviewed, setReviewed] = useState<ReviewedSnapshot>();
   const [restored, setRestored] = useState<RestoredCopy>();
+  const [verifiedLocal, setVerifiedLocal] = useState<SnapshotFile>();
   const [openReview, setOpenReview] = useState<SavedLibrary>();
   const [task, setTask] = useState("");
   const [error, setError] = useState("");
@@ -166,11 +167,17 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
   const mounted = useRef(true);
   const working = useRef(false);
   const switchHeading = useRef<HTMLHeadingElement>(null);
+  const localHeading = useRef<HTMLHeadingElement>(null);
+  const fileReview = useRef<string | null>(null);
   const busy = outsideBusy || Boolean(task);
 
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; onBusy(false); };
+    return () => {
+      mounted.current = false;
+      onBusy(false);
+      if (fileReview.current) void recoveryClient.cancelLocal(fileReview.current).catch(() => undefined);
+    };
   }, []);
 
   useEffect(() => {
@@ -186,6 +193,10 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
   useEffect(() => {
     if (openReview) switchHeading.current?.focus();
   }, [openReview]);
+
+  useEffect(() => {
+    if (verifiedLocal) localHeading.current?.focus();
+  }, [verifiedLocal]);
 
   async function perform<T>(label: string, operation: () => Promise<T>, accept: (result: T) => void, reject?: () => void) {
     if (working.current || outsideBusy) return;
@@ -236,6 +247,8 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
   const publishReady = Boolean(canPublish && serverId && snapshots && !needsReload
     && reviewed?.serverId === serverId && reviewed.base === base);
   const changedPolicy = preview != null && previewPolicy !== policy;
+  const exportHash = !changedPolicy && preview?.content_sha256?.match(/^[a-f0-9]{64}$/)
+    ? preview.content_sha256 : undefined;
 
   function reviewLibrary() {
     setReviewed(undefined);
@@ -244,7 +257,7 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
       setPreviewPolicy(policy);
       if (serverId && snapshots && !needsReload && value.content_sha256?.match(/^[a-f0-9]{64}$/))
         setReviewed({ hash: value.content_sha256, policy, serverId, base });
-      setNotice("Review the inventory before publishing. Nothing was sent.");
+      setNotice("Review the inventory before saving or publishing. Nothing was sent or saved.");
     });
   }
 
@@ -278,6 +291,57 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
     );
   }
 
+  function exportLocal() {
+    if (!exportHash) return;
+    void perform("Saving the reviewed snapshot to a file…",
+      () => recoveryClient.exportLocal(library.path, policy, exportHash),
+      value => {
+        if (value) setNotice(`Saved a private library snapshot to ${value.path}. Nothing was sent.`);
+      },
+      () => { setPreviewPolicy(undefined); setReviewed(undefined); });
+  }
+
+  function verifyLocal() {
+    setVerifiedLocal(undefined);
+    fileReview.current = null;
+    void perform("Checking the selected snapshot file…", () => recoveryClient.verifyLocal(), value => {
+      if (!value) return;
+      const digest = value.preview.content_sha256;
+      if (!digest?.match(/^[a-f0-9]{64}$/)) { setError("The snapshot has no verified checksum."); return; }
+      fileReview.current = digest;
+      setVerifiedLocal(value);
+    });
+  }
+
+  function cancelLocal() {
+    const digest = fileReview.current;
+    setVerifiedLocal(undefined);
+    fileReview.current = null;
+    if (digest) void recoveryClient.cancelLocal(digest).catch(() => undefined);
+  }
+
+  function acceptRestoration(value: RestoredCopy, source: string) {
+    setRestored(value);
+    setOpenReview(value.library.active ? undefined : value.library);
+    setLocalRevision(previous => previous + 1);
+    setNotice(`${source} verified and restored to a private library. No library was switched.`);
+  }
+
+  function restoreLocal() {
+    const digest = fileReview.current;
+    if (!digest) return;
+    void perform("Verifying and rebuilding a new library copy…", async () => {
+      const value = await recoveryClient.restoreLocal(digest);
+      if (value.library.sha256 !== digest || value.preview.content_sha256 !== digest) {
+        throw new Error("The recovered library does not match the reviewed file.");
+      }
+      return value;
+    }, value => {
+      cancelLocal();
+      acceptRestoration(value, "Local snapshot");
+    }, cancelLocal);
+  }
+
   function restore(snapshot: Snapshot) {
     if (!serverId) return;
     void perform("Downloading and verifying the snapshot…",
@@ -288,12 +352,7 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
         }
         return value;
       },
-      value => {
-        setRestored(value);
-        setOpenReview(value.library.active ? undefined : value.library);
-        setLocalRevision(previous => previous + 1);
-        setNotice("Snapshot verified and restored to a private library. No library was switched.");
-      },
+      value => acceptRestoration(value, "Snapshot"),
     );
   }
 
@@ -303,19 +362,35 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
     void perform("Opening the selected library…", () => library.openLibrary(id, library.path), () => {});
   }
 
+  const sections = [
+    { id: "library-backup", title: "Backup status" },
+    { id: "library-save", title: "Save or publish" },
+    { id: "library-restore", title: "Verify or restore" },
+    { id: "library-open", title: "Open a library" },
+  ];
+
   return <section className="library-recovery" aria-labelledby="library-recovery-heading">
     <header className="activity-settings-intro">
-      <h2 id="library-recovery-heading" tabIndex={-1}>Library &amp; recovery</h2>
-      <p>Active library: <code>{library.path}</code></p>
-      <p>{serverId
-        ? <>Snapshot destination: <strong>{status.workspace_id}</strong> · <code>{status.remote_host}</code>{status.receive_only && " (receive only)"}.</>
+      <h2 id="library-recovery-heading" tabIndex={-1}>Library snapshots</h2>
+      <dl className="recovery-identities">
+        <div><dt>Active library</dt><dd><code>{library.path}</code></dd></div>
+        <div><dt>Snapshot destination</dt><dd>{serverId
+        ? <><strong>{status.workspace_id}</strong> · <code>{status.remote_host}</code>{status.receive_only && " (receive only)"}</>
         : status.remote_host && !status.remote_host.startsWith("https://")
-          ? "This connection syncs activity only. Library snapshots require an HTTPS workspace."
-          : "No active HTTPS destination. You can still inspect or switch saved libraries on this device."}</p>
+          ? "This connection syncs activity only; snapshots require HTTPS."
+          : "No HTTPS connection. Local library tools are still available."}</dd></div>
+      </dl>
     </header>
+    <nav className="recovery-index" aria-label="Library snapshot tools">
+      {sections.map(({ id, title }) => <button key={id} type="button" disabled={busy} onClick={event => {
+        const target = event.currentTarget.closest(".library-recovery")?.querySelector<HTMLElement>("#" + id);
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "start" });
+      }}>{title}</button>)}
+    </nav>
 
     <div className="recovery-section">
-      <h3><ShieldCheck aria-hidden="true" /> Backup and remote snapshots</h3>
+      <h3 id="library-backup" tabIndex={-1}><ShieldCheck aria-hidden="true" /> Backup and remote snapshots</h3>
       <BackupInformation protection={protection} knownAt={knownAt} />
       {serverId && <button className="button button-outline" type="button" disabled={busy} onClick={loadSnapshots}>
         <RefreshCw aria-hidden="true" /> {snapshots ? "Reload snapshots and backup status" : "Check snapshots and backup status"}
@@ -339,8 +414,8 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
     </div>
 
     <div className="recovery-section">
-      <h3><Archive aria-hidden="true" /> Publish a library snapshot</h3>
-      <p>Snapshots are point-in-time copies, published only when you choose. Project records, document metadata and extracted text always transfer, even when original files are reference only. Managed originals are included when available.</p>
+      <h3 id="library-save" tabIndex={-1}><Archive aria-hidden="true" /> Save or publish a library snapshot</h3>
+      <p>Save a private file or choose to publish to the workspace. Project records, document metadata and extracted text always transfer, even when original files are reference only. Managed originals are included when available. Snapshots don’t include your activity journal or server settings.</p>
       <p>Select linked originals, then review again to check each version against its recorded hash. References alone do not preserve files. Git excerpts are optional; repositories and capture permissions are never copied.</p>
       <label className="history-check"><input type="checkbox" checked={policy.git_excerpts} disabled={busy}
         onChange={event => {
@@ -352,6 +427,7 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
         <button type="button" className="button button-outline" disabled={busy} onClick={reviewLibrary}>
           {preview ? "Review current copy policy" : "Preview what will be copied"}
         </button>
+        <button type="button" className="button button-outline" disabled={busy || !exportHash} onClick={exportLocal}>Save reviewed snapshot to a file…</button>
         <button type="button" className="button button-primary" disabled={busy || !publishReady} onClick={publish}>Publish reviewed snapshot</button>
       </div>
       {!canPublish && <p>{status.receive_only
@@ -359,7 +435,7 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
         : "Connect an HTTPS workspace with publishing permission to send a snapshot."}</p>}
       {canPublish && !snapshots && <p>Check snapshots and backup status before reviewing a publication.</p>}
       {changedPolicy &&
-        <p className="recovery-warning">The inventory below is from the last preview. Review the current policy before publishing.</p>}
+        <p className="recovery-warning">The inventory below is from the last preview. Review the current policy before saving or publishing.</p>}
       {!changedPolicy && preview && !reviewed && canPublish && snapshots && !needsReload &&
         <p>{preview.content_sha256 === base
           ? "This preview matches the latest workspace snapshot."
@@ -368,7 +444,24 @@ export function LibraryRecovery({ status, library, busy: outsideBusy, onBusy }: 
     </div>
 
     <div className="recovery-section">
-      <h3><HardDrive aria-hidden="true" /> Libraries saved on this device</h3>
+      <h3 id="library-restore" tabIndex={-1}><FileCheck2 aria-hidden="true" /> Verify or restore a local snapshot</h3>
+      <p>Check a saved file without switching libraries or connecting to a server. A checksum does not identify the source. Restore only copies you trust.</p>
+      {!verifiedLocal && <button type="button" className="button button-outline" disabled={busy} onClick={verifyLocal}>Choose and verify a snapshot…</button>}
+      {verifiedLocal && <div className="activity-review recovery-open-review">
+        <h4 ref={localHeading} tabIndex={-1}>Snapshot verified</h4>
+        <p>File: <code>{verifiedLocal.path}</code></p>
+        <p>SHA-256: <code>{verifiedLocal.preview.content_sha256}</code></p>
+        <DocumentInventory preview={verifiedLocal.preview} />
+        <p>Restore creates a new, private library on this device. The currently open library and the source file stay unchanged.</p>
+        <div className="activity-buttons">
+          <button type="button" className="button button-primary" disabled={busy} onClick={restoreLocal}>Restore to a new library</button>
+          <button type="button" className="button button-outline" disabled={busy} onClick={cancelLocal}>Done</button>
+        </div>
+      </div>}
+    </div>
+
+    <div className="recovery-section">
+      <h3 id="library-open" tabIndex={-1}><HardDrive aria-hidden="true" /> Libraries saved on this device</h3>
       <p>Restoring creates a separate library here. Inspect the recovered inventory before opening it. Saved copies can be opened offline, and you can return to the original library here.</p>
       {localError && <p role="alert">{localError} <button type="button" className="button button-outline"
         disabled={busy} onClick={() => setLocalRevision(value => value + 1)}>Retry local list</button></p>}

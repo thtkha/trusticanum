@@ -16,7 +16,8 @@ const markdownViews = [
 ] as const;
 
 export function NoteEditor({ doc, versionId, line, draft, saving, onDraft, onSave, onCitation, citationLabel,
-  view, onViewChange }: {
+  view, onViewChange, outlineTarget }: {
+  outlineTarget: HTMLDivElement | null;
   doc: Document; versionId: string; line?: number; draft?: string; saving: boolean;
   onDraft: (content: string | undefined) => void; onSave: (content: string) => void;
   onCitation: (citation: PdfCitation) => void;
@@ -25,7 +26,7 @@ export function NoteEditor({ doc, versionId, line, draft, saving, onDraft, onSav
   onViewChange?: (view: MarkdownView) => void;
 }) {
   const [loaded, setLoaded] = useState<{ key: string; text?: string; error?: string }>();
-  const [localView, setLocalView] = useState<MarkdownView>("source");
+  const [localView, setLocalView] = useState<MarkdownView>(doc.managed ? "source" : "preview");
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<{ key: string; message: string }>();
   const mode = view ?? localView;
@@ -130,14 +131,20 @@ export function NoteEditor({ doc, versionId, line, draft, saving, onDraft, onSav
     }
   }}>
     <div className="reader-tools editor-tools">
-      <span>{editable ? draft !== undefined ? "Unsaved changes" : "Markdown" : "Read only"}</span>
+      <div className="note-location">
+        <h1 title={doc.title}>{doc.title}</h1>
+        <span data-dirty={editable && draft !== undefined}>{editable
+          ? draft !== undefined ? "Unsaved changes" : "Markdown"
+          : versionId !== doc.version_id ? "Earlier version · Read only" : "Read only"}</span>
+      </div>
       <div className="note-view-actions">
         <div className="markdown-view-options" role="group" aria-label="Markdown view">
           {markdownViews.map(({ view: choice, label, icon: Icon }) => <button key={choice} type="button" className="icon-btn"
             aria-label={label} title={label} aria-pressed={choice === mode} disabled={value === undefined}
             onClick={() => chooseView(choice)}><Icon aria-hidden /></button>)}
         </div>
-        {editable && <button type="button" className="button button-outline" disabled={saving || draft === undefined}
+        {editable && <button type="button" className={draft === undefined ? "button button-outline" : "button button-primary"}
+          title="Save note (Ctrl+S)" aria-keyshortcuts="Control+s Meta+s" disabled={saving || draft === undefined}
           onClick={() => onSave(draft!)}>
           <Save /> {saving ? "Saving…" : "Save"}
         </button>}
@@ -150,7 +157,7 @@ export function NoteEditor({ doc, versionId, line, draft, saving, onDraft, onSav
       <textarea ref={textarea} className="note-input" aria-label={editable ? "Markdown editor" : "Document content"}
         hidden={!showingSource} value={value} readOnly={!editable || saving} spellCheck={false}
         onChange={event => changeContent(event.target.value)} />
-      {showingPreview && <MarkdownPreview text={value} line={line} onCitation={onCitation}
+      {showingPreview && <MarkdownPreview text={value} line={line} outlineTarget={outlineTarget} onCitation={onCitation}
         onReplace={mode === "preview" && editable && !saving ? replaceRenderedText : undefined}
         onRemoveCitation={mode === "preview" && editable && !saving && !removing
           ? start => { void removeCitation(start); } : undefined} />}

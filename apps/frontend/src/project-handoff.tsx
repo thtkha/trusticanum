@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ClipboardCheck, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, ClipboardCheck, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { explain, type ProjectRecord } from "./client";
 import { RecordFields } from "./retained-text";
@@ -132,8 +132,8 @@ function Version({ project, server, citation, row }: {
   const label = server ? "workspace version" : "local version";
   return <div className="handoff-version">
     <button type="button" className="button button-outline" aria-expanded={page !== undefined} aria-controls={id}
-      aria-label={`${page ? "Close" : "Open"} ${label}`} onClick={toggle}>
-      {page ? "Close version" : "Open version"}
+      onClick={toggle}>
+      {page ? "Close" : "Open"} {label}
     </button>
     <div id={id} hidden={!page}>
       {page?.state === "loading" && <p role="status">Opening saved version…</p>}
@@ -146,7 +146,9 @@ function Version({ project, server, citation, row }: {
         <strong>{page.item.title}</strong>
         <p className="handoff-meta">{page.item.actor} · {page.item.status}</p>
         <RecordFields record={page.item} />
-        <details className="original-record"><summary>Saved fields (JSON)</summary><pre tabIndex={0}>{JSON.stringify(page.item, null, 2)}</pre></details>
+        <details className="original-record"><summary><ChevronRight aria-hidden="true" /> Saved fields (JSON)</summary>
+          <pre tabIndex={0}>{JSON.stringify(page.item, null, 2)}</pre>
+        </details>
       </div>}
     </div>
   </div>;
@@ -191,7 +193,7 @@ function Result({ report, start, stale, destination }: {
     </div>
     <p className="handoff-meta">Matches compare only current decisions and iterations. Counts don’t verify document originals, citation targets, or another device’s access.</p>
     {activity.receipts_ahead && <p className="handoff-warning" role="alert">
-      This device has receipts beyond the workspace’s current history. Keep your local evidence and review recovery with the workspace operator before syncing or publishing.
+      <AlertTriangle aria-hidden="true" /><span>This device has receipts beyond the workspace’s current history. Keep your local evidence and review recovery with the workspace operator before syncing or publishing.</span>
     </p>}
     {totalDifferences > 0 && <section>
       <h3>Record differences</h3>
@@ -233,7 +235,7 @@ function Result({ report, start, stale, destination }: {
     <section>
       <h3>Reported backup coverage</h3>
       <p>{activityBackup[backup.activity]} {publicationBackup[backup.publication]}</p>
-      {backup.last_attempt_failed && <p className="handoff-warning">The workspace reported a backup problem. Ask the operator to check it.</p>}
+      {backup.last_attempt_failed && <p className="handoff-warning"><AlertTriangle aria-hidden="true" /> The workspace reported a backup problem. Ask the operator to check it.</p>}
       <p className="handoff-meta">Reported ranges don’t prove backup integrity or separate storage. Unpublished versions aren’t in a server backup.</p>
     </section>
   </>;
@@ -284,12 +286,12 @@ export default function ProjectHandoff({ project, destination, revision }: {
   const next = check?.state === "ready" ? check.report.records.next_offset : null;
   const location = <p className="handoff-meta"><strong>{destination.workspace}</strong> · <code>{destination.origin}</code></p>;
   return <div className="project-handoff">
-    <div className="handoff-heading">
+    <div className="handoff-heading handoff-target">
+      <div><h3>Workspace connection</h3>{location}</div>
       <button ref={trigger} type="button" className="button button-outline" aria-expanded={open} aria-controls={id}
         onClick={() => open ? close() : run()}>
-        <ClipboardCheck aria-hidden="true" /> Check handoff
+        <ClipboardCheck aria-hidden="true" /> {open ? "Hide report" : "Check handoff"}
       </button>
-      {!open && location}
     </div>
     <section id={id} hidden={!open} className="handoff-report" aria-labelledby={id + "-title"}
       onKeyDown={event => {
@@ -299,7 +301,6 @@ export default function ProjectHandoff({ project, destination, revision }: {
         <h2 id={id + "-title"} ref={heading} tabIndex={-1}>Handoff check</h2>
         <button type="button" className="icon-btn" aria-label="Close handoff check" title="Close handoff check" onClick={close}><X aria-hidden="true" /></button>
       </div>
-      {location}
       <p className="handoff-meta">Read-only comparison of this project’s activity and current records. Nothing is published or restored.</p>
       {check?.state === "loading" && <p role="status">Checking workspace…</p>}
       {check?.state === "error" && <>
@@ -307,7 +308,7 @@ export default function ProjectHandoff({ project, destination, revision }: {
         <button type="button" className="button button-outline" onClick={() => run()}>Try again</button>
       </>}
       {check?.state === "ready" && <>
-        {stale && <p className="handoff-warning" role="status">Project history may have changed since this check. Check again before relying on these results.</p>}
+        {stale && <p className="handoff-warning" role="status"><AlertTriangle aria-hidden="true" /> Project history may have changed since this check. Check again before relying on these results.</p>}
         <Result report={check.report} start={check.offsets.at(-1) ?? 0} stale={stale} destination={destination} />
         <div className="handoff-heading">
           <button type="button" className="button button-outline" onClick={() => run()}>Check again</button>

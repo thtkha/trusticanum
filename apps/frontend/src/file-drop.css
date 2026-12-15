@@ -13,8 +13,8 @@
 .file-drop-prompt {
   display: grid;
   justify-items: center;
-  gap: 5px;
-  padding: 18px 22px;
+  gap: 8px;
+  padding: 22px 26px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--paper);
@@ -22,5 +22,5 @@
 }
 
 .file-drop-prompt svg { width: 23px; height: 23px; color: var(--accent); }
-.file-drop-prompt strong { font-size: 15px; }
-.file-drop-prompt span { color: var(--muted); font-size: 12px; }
+.file-drop-prompt strong { font-size: 18px; }
+.file-drop-prompt span { color: var(--muted); font-size: 14px; }

@@ -1,0 +1,68 @@
+.reading-type { position: relative; flex: none; }
+.reading-type > button:is(.icon-btn,.team-button) {
+  font: 600 16px/1 var(--font-room);
+  letter-spacing: -.025em;
+}
+.reading-type > button[aria-expanded="true"] { color: var(--accent-deep); background: var(--accent-wash); }
+.type-options {
+  position: absolute;
+  z-index: 25;
+  inset: calc(100% + 7px) 0 auto auto;
+  width: min(244px, calc(100vw - 24px));
+  padding: 14px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 5px 22px var(--dialog-shadow);
+  font: 14px/1.45 var(--font-ui);
+  text-align: left;
+}
+.type-options fieldset { margin: 0; padding: 0; border: 0; }
+.type-options legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.type-options label {
+  display: flex;
+  gap: 8px;
+  padding: 7px 10px;
+  align-items: center;
+  font: 16px/1.5 var(--font-ui);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.type-options label[data-font="room"] { font-family: var(--font-room); font-size: 17px; }
+.type-options label:hover { background: var(--soft); }
+.type-options label:has(:checked) { color: var(--accent-deep); background: var(--accent-wash); }
+.type-options label input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.type-options label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+.type-options svg { margin-left: auto; width: 16px; height: 16px; }
+.reading-scale {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  gap: 4px;
+  font-size: 13px;
+}
+.reading-scale span { margin-right: auto; font-weight: 550; }
+.reading-scale output { min-width: 46px; text-align: center; }
+.reading-scale button {
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: inherit;
+  border-radius: 4px;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+}
+.reading-scale button:hover:not(:disabled) { background: var(--soft); }
+.reading-scale button:disabled { opacity: .45; cursor: default; }
+.type-options p { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 620px) {
+  .type-options { position: fixed; inset: 52px 10px auto auto; }
+}
+@media (max-height: 390px) {
+  .type-options { max-height: calc(100dvh - 65px); overflow: auto; }
+}

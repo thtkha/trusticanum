@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronRight, File, FileText, Folder, FolderOpen, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { client, explain, type Document, type Project, type ProjectDirectoryEntry } from "./client";
 import { ContextMenu, contextMenuTrigger, type MenuAnchor, type MenuGroup } from "./context-menu";
 import "./project-tree.css";
@@ -110,8 +110,10 @@ function DirectoryEntries({ directory, ...tree }: TreeProps & { directory?: stri
 
 function FolderEntry({ entry, ...tree }: TreeProps & { entry: ProjectDirectoryEntry }) {
   const [expanded, setExpanded] = useState(false);
+  const contentsId = useId();
   return <>
-    <button className="project-tree-row" type="button" title={entry.name} aria-expanded={expanded}
+    <button className="project-tree-row project-tree-folder" type="button" title={entry.name} aria-expanded={expanded}
+      aria-controls={expanded ? contentsId : undefined}
       onClick={() => setExpanded(current => !current)}
       onKeyDown={event => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -122,7 +124,7 @@ function FolderEntry({ entry, ...tree }: TreeProps & { entry: ProjectDirectoryEn
       {expanded ? <FolderOpen aria-hidden /> : <Folder aria-hidden />}
       <span>{entry.name}</span>
     </button>
-    {expanded && <div className="project-tree-children"><DirectoryEntries directory={entry.path} {...tree} /></div>}
+    {expanded && <div className="project-tree-children" id={contentsId}><DirectoryEntries directory={entry.path} {...tree} /></div>}
   </>;
 }
 
@@ -133,13 +135,15 @@ function FileEntry({ entry, projectId, folder, registered, busy, openFile, openM
     <File aria-hidden /><span>{entry.name}</span>
   </span>;
   if (!entry.supported) return <button className="project-tree-row project-tree-file read-only" type="button"
-    title={`${entry.name} · Open read-only preview`} aria-disabled={busy} onClick={() => { if (!busy) openFile(entry); }}
+    title={`${entry.name} · Open read-only preview`} aria-description="Read-only preview"
+    aria-disabled={busy} onClick={() => { if (!busy) openFile(entry); }}
     {...contextMenuTrigger(anchor => openMenu({ entry, ...anchor }), busy)}>
     <File aria-hidden /><span>{entry.name}</span>
   </button>;
 
   return <button className="project-tree-row project-tree-file supported" type="button"
     title={document ? `${entry.name} · In library` : entry.name} draggable={!busy}
+    aria-description={document ? "Registered in library" : "Open and register in library"}
     aria-disabled={busy} onClick={() => { if (!busy) openFile(entry); }}
     {...contextMenuTrigger(anchor => openMenu({ entry, ...anchor }), busy)}
     onDragStart={event => {
@@ -151,7 +155,7 @@ function FileEntry({ entry, projectId, folder, registered, busy, openFile, openM
       event.dataTransfer.setData(PROJECT_FILE_DRAG_TYPE, JSON.stringify({ projectId, folder, path: entry.path }));
     }}>
     <FileText aria-hidden /><span>{entry.name}</span>
-    {document && <Check className="project-tree-registered" aria-label="In library" />}
+    {document && <Check className="project-tree-registered" aria-hidden="true" />}
   </button>;
 }
 

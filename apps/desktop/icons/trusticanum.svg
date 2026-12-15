@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 32 32" fill="none">
+  <title>Trusticanum</title>
+  <rect x="1" y="1" width="30" height="30" rx="6" fill="#32271f"/>
+  <g transform="translate(4 4) scale(.74)">
+    <path d="M2 4H21L17 10H12V28L6 24V10H2Z" fill="#fff7ea"/>
+    <path d="M24 4H31L27 10H21V25L15 29V13Z" fill="#dfa46c"/>
+  </g>
+</svg>

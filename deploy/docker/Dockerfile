@@ -12,7 +12,10 @@ COPY trusticanum trusticanum.sha256 entrypoint.sh /usr/local/bin/
 RUN cd /usr/local/bin && sha256sum --check trusticanum.sha256 \
     && chmod 0755 trusticanum entrypoint.sh && trusticanum --version
 
+# A private verification database can exceed the small /tmp tmpfs. Set
+# TMPDIR to a different private disk-backed mount to isolate its I/O budget.
 ENV HOME=/var/lib/trusticanum \
+    TMPDIR=/var/lib/trusticanum \
     TRUSTICANUM_SERVER=/var/lib/trusticanum/state/workspace
 USER 65532:65532
 WORKDIR /var/lib/trusticanum

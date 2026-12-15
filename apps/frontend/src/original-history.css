@@ -1,17 +1,15 @@
 .original-history {
   display: grid;
-  gap: 7px;
-  margin-block-start: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
+  gap: 9px;
+  margin-block-start: 18px;
+  padding: 12px 0;
+  border-block: 1px solid var(--border);
   font-size: 13px;
 }
 .original-history h3 { font-size: 14px; }
 .original-versions {
   display: grid;
-  gap: 6px;
+  gap: 0;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -20,10 +18,8 @@
   display: grid;
   min-width: 0;
   gap: 4px;
-  padding: 8px;
-  background: var(--paper);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
 }
 .original-versions header,
 .original-history-pages,
@@ -37,12 +33,12 @@
 .original-history .button { justify-self: start; font-size: 12px; padding: 4px 7px; }
 .original-proof { display: grid; gap: 4px; }
 .original-proof dl { display: grid; gap: 2px; margin: 3px 0; }
-.original-proof dt { font-size: 11px; color: var(--muted); }
+.original-proof dt { font-size: 12px; color: var(--muted); }
 .original-proof dd { margin: 0 0 3px; }
 .original-history code {
   white-space: normal;
   overflow-wrap: anywhere;
   user-select: all;
-  font-size: 11px;
+  font-size: 12px;
 }
 .original-version-id { color: var(--muted); }

@@ -9,6 +9,7 @@ This is the verification procedure for a **Linux release candidate**, not a clai
 | Headless writer or agent | `trusticanum` on the working machine. [Approve existing project folders and select capture sources](assistant-history.md). | The device queues offline work; the server cannot recover anything it has not received. |
 | Owner's remote workspace | The same executable on an [HTTPS host](workspace-recovery.md#run-the-server) or [Docker](docker-headless.md). Pair distinct devices. | Confirmed activity does not by itself include decisions, document versions or original files. Review and publish the library separately. |
 | A reader with no checkout | Pair a new device in [browse-only mode](remote-browse.md), or open the AppImage with that profile. | An owner reader can see owner history. It is not a restricted team invitation. |
+| A regular team | [Configure accounts](accounts.md) with the real provider and optionally the packaged web client. | Membership does not automatically transfer raw local activity. Administration requires an explicit server switch and a separate role. |
 | A colleague or named agent | [Invite them to one shared project](shared-projects.md); optionally serve the three web assets on the same HTTPS server. | Only deliberately shared copies are visible. This is not a browser for private owner history, a document sync service, or offline shared editing. |
 
 A newly adopted project does not need Git or a new working directory. Earlier files, commits, selected assistant history and explicitly recorded reasoning can help reconstruct a past decision. Distinguish those sources from evidence captured at the time. No capture system can establish a reason that was never recorded.
@@ -19,6 +20,22 @@ A newly adopted project does not need Git or a new working directory. Earlier fi
 2. Upgrade a **copy**, not the only copy. Use a distinct profile and library. For older desktop data, compare document and project IDs, original SHA-256 values, annotation page and rectangles, the exact Markdown citation target and the effective decision after following the earlier approval. Rebuild derived search in the test copy and open a known passage.
 3. For an existing service, rehearse a restart of a copy in isolation before changing the deployed server. Keep one authoritative writable receiver. Newer clients do not add server capabilities to an older receiver. Test old and new readers separately. An absent legacy arrival timestamp remains unknown; do not use the author's date as proof of availability.
 4. Preserve a pre-upgrade point for rollback. Use the matching older binary to restore **that point** into an empty location. Do not point an older binary at the upgraded live store, and do not silently abandon newer receipts.
+
+## Review the exact release inputs
+
+- Check both `Cargo.lock` files and `apps/frontend/package-lock.json` against current advisories; record database revisions, locked versions, and the Linux feature trees. Include build tools, the image base and AppImage libraries. A lockfile inventory is not a list of the system libraries a running process loads. Do not equate an offline or failed scanner with a pass.
+- The RC5 identity client uses `rsa 0.9.10` through `openidconnect 4.1.0`. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) concerns private-key operations. The receiver verifies provider signatures with **public** keys. Test fixtures can sign; the production client does not sign or decrypt with this crate. Recheck both reverse dependency trees, private-key usage and upstream releases before accepting this exception. Do not extend it to private-key signing, client assertions or decryption.
+- Keep the desktop PDF renderer and both Rust parsers current. Test import, indexing, the actual packaged reader, exact old-version citations and stored annotations after updates. Validate the same binaries through the owner API, team client and browser, not just development builds.
+- Keep the release checksums independently. Local checksums detect changed bytes, not who assembled the release. Verify distribution licensing and package provenance before public release.
+
+## Account-enabled service checks
+
+Use a fresh issuer client and disposable data, then repeat against the intended provider and proxy before cutover. Keep real secrets and callback URLs out of the evidence.
+
+1. With two separate users sharing a display name, verify private notebooks and account IDs stay distinct. Sign out and sign back in without an invitation. Check a third administrator cannot open unassigned records. A shared browser must not show the previous person's data after an account switch.
+2. Appoint a manager and add a reader. Review and share a redacted copy. Only its approved fields should open for the reader. Remove a direct role while a group still grants access; confirm the explanation matches the effective role. Remove the last route and retry an open tab, a linked device and an agent. Check suspension independently of provider offboarding.
+3. Interrupt access checks, simulate a concurrent role change and an unavailable provider. The app must conceal unverified content, reject stale operations and keep existing owner synchronization available. Try a second listener and a restart without the provisioned account configuration; neither may bypass the policy.
+4. Save the verified point's receipt separately. Restore it off-host, compare private and shared history, and inspect earlier assignments. Old browser sessions, enrollment codes, memberships and device grants must not resume. Recover one verified administrator and re-enable only a chosen member. Preserve the pre-upgrade rollback point.
 
 ## One week of real work
 

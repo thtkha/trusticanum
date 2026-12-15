@@ -1,0 +1,140 @@
+@import "./fonts.css";
+
+/* Walnut and paper. All reading and task surfaces share the same scale;
+   semantic states also carry text or an icon, not just a color. */
+:root {
+  --font-ui: "IBM Plex Sans Variable", "Segoe UI", "Adwaita Sans", system-ui, sans-serif;
+  --font-code: "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "Adwaita Mono", ui-monospace, monospace;
+  --font-room: Georgia, Cambria, "Liberation Serif", serif;
+  --font-reading: var(--font-ui);
+  --reading-size: 17px;
+  --measure: 840px;
+}
+:root[data-reading-font="room"] { --font-reading: var(--font-room); }
+:root[data-reading-size="small"] { --reading-size: 15px; }
+:root[data-reading-size="large"] { --reading-size: 19px; }
+:root[data-reading-size="largest"] { --reading-size: 21px; }
+
+:root, .team-web {
+  color-scheme: light;
+  --paper: #fffcf6;
+  --workspace: #f2ede4;
+  --panel: #f5f0e8;
+  --list: #f8f4ec;
+  --input: #fffdf9;
+  --toolbar: #faf6ef;
+  --reader: #e7e0d6;
+  --search: #fffcf7;
+  --soft: #ebe4da;
+  --border: #dcd3c6;
+  --border-strong: #ac9c8b;
+  --ink: #2d261f;
+  --muted: #685c51;
+  --accent: #914426;
+  --accent-deep: #74351e;
+  --accent-wash: #f2dfcf;
+  --accent-fill: #934329;
+  --accent-fill-hover: #7e341d;
+  --on-accent: #fff;
+  --ring: #974525;
+  --handle-hover: #ba7750;
+  --document-icon: #ede6db;
+  --document-ink: #67594b;
+  --pdf-icon: #fbe9e5;
+  --pdf-ink: #9e3f31;
+  --success: #265f4c;
+  --success-bg: #e0efe4;
+  --warning: #79450c;
+  --warning-bg: #ffedce;
+  --error: #9f283a;
+  --error-surface: #ffefee;
+  --error-border: #efb6b9;
+  --shadow: #46301d20;
+  --page-shadow: #301f1226;
+  --dialog-shadow: #28170e32;
+  --backdrop: #261b1268;
+  --rail: #32271f;
+  --rail-ink: #fff7ea;
+  --rail-muted: #e0cdb8;
+  --rail-hover: #4a3b30;
+  --rail-active: #5f4231;
+  --rail-highlight: #ffd1a5;
+  --brand-color: #844026;
+  --brand-fold: #c6874c;
+}
+:root[data-theme="dark"], .team-web[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #272320;
+  --workspace: #1d1a18;
+  --panel: #211e1b;
+  --list: #231f1c;
+  --input: #1e1b19;
+  --toolbar: #2a2521;
+  --reader: #1b1816;
+  --search: #2a2623;
+  --soft: #38312b;
+  --border: #473e37;
+  --border-strong: #78685b;
+  --ink: #f4ede3;
+  --muted: #c3b4a6;
+  --accent: #efab84;
+  --accent-deep: #ffc29c;
+  --accent-wash: #4a3329;
+  --accent-fill: #a54f32;
+  --accent-fill-hover: #b05532;
+  --ring: #ffc39c;
+  --handle-hover: #c5835e;
+  --document-icon: #43382f;
+  --document-ink: #dbcab8;
+  --pdf-icon: #482b2c;
+  --pdf-ink: #f5ae9e;
+  --success: #9bd6b1;
+  --success-bg: #203d31;
+  --warning: #ffcc87;
+  --warning-bg: #46321d;
+  --error: #ffa9a3;
+  --error-surface: #45262a;
+  --error-border: #86474b;
+  --shadow: #0c080560;
+  --page-shadow: #0c080572;
+  --dialog-shadow: #0c080590;
+  --backdrop: #0c0805b5;
+  --rail: #1c1816;
+  --rail-hover: #382f29;
+  --rail-active: #4e372b;
+  --brand-color: #fff0d9;
+  --brand-fold: #dfa46c;
+}
+:root { font: 14px/1.48 var(--font-ui); color: var(--ink); background: var(--workspace); font-synthesis: none; }
+:where(.app-shell, .team-web, .history-dialog, dialog) {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-underline-offset: .18em;
+  color: var(--ink);
+  caret-color: var(--accent);
+  -webkit-font-smoothing: antialiased;
+}
+:where(.app-shell, .team-web, dialog) * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+:where(.app-shell, .team-web, dialog) :where(input,textarea)::placeholder { color: var(--muted); opacity: 1; }
+:where(.app-shell, .team-web, dialog) :where(input,select) { accent-color: var(--accent-fill); }
+:where(.app-shell, .team-web, dialog) :where(code,kbd,pre,samp) { font-family: var(--font-code); }
+:where(.app-shell, .team-web, dialog) :where(h1,h2,h3,h4) { text-wrap: balance; }
+:where(.app-shell, .team-web, dialog) :where(button, a, summary) { -webkit-tap-highlight-color: transparent; }
+:where(.app-shell, .team-web, dialog) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 2px;
+}
+:where(.app-shell, .team-web, dialog) :where(button, a) svg.lucide { stroke-width: 1.8; }
+:where(.app-shell, .team-web, dialog) ::selection { background: var(--accent-wash); color: var(--accent-deep); }
+.brand-mark { display: block; flex-shrink: 0; width: 30px; height: 30px; }
+@media (prefers-reduced-motion: reduce) {
+  :where(.app-shell, .team-web, dialog) *, :where(.app-shell, .team-web, dialog) *::before, :where(.app-shell, .team-web, dialog) *::after {
+    animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  :where(.app-shell, .team-web, dialog) :is(button,input,select,textarea,[role="button"],[aria-current]) { border: 1px solid ButtonText; }
+  :where(.app-shell, .team-web, dialog) :is([aria-pressed="true"],[aria-current="page"],[aria-selected="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+}

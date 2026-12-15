@@ -34,7 +34,7 @@ Restart Codex, review the entries in `/hooks` and start a fresh session in the c
 - **Automation:** supply the code on stdin with `connect URL --workspace Engineering --code-stdin`. A name mismatch aborts. Do not put codes into argv, shell history, screenshots, issue trackers or the project itself. Use `--manual` to do one initial recovery without a background client.
 - **Offline:** `sync` runs one pass. `sync --off` stops the automatic worker; `sync --on` starts it. An opted-in worker can outlive the window, but no system startup service is installed. `journal pause` stops capture, not delivery. `disconnect` stops subsequent delivery, not recording. Reconnect with the saved URL; use `--pair` and a fresh code if the prior grant was revoked.
 
-On desktop, open **History → Activity settings → Workspace connection**, enter the URL and code, review, then confirm. Choose **Sync both ways**, **Receive only** or **Browse only**. For recording, use the project's **Activity** row or right-click menu. [Codex and Claude Code](assistant-history.md) are separate, opt-in integrations. SSH remains under advanced settings.
+On desktop, open **History → Settings → Workspace connection**. Enter the URL and code, choose **Sync both ways**, **Receive only** or **Browse only**, then review and confirm the connection. To approve recording for a working folder, open the project's **Overview → Activity**. [Codex and Claude Code](assistant-history.md) are separate, opt-in integrations. SSH remains under **Advanced connection options**.
 
 ## Run the server
 
@@ -174,9 +174,9 @@ trusticanum server serve --listen 10.20.0.5:8443 \
   --backup-to "$volume" --backup-interval 3600
 ```
 
-**Upgrading:** back up with the current binary before changing versions. Since 0.11, new format-3 points also preserve the complete shared version history and contributors' non-secret attribution. No grants, cookies or pending invitations are restored. Verify and restore those points with 0.11 or later. Compare `team_versions` with `protected_team_versions` in the operator's `server status`; owner clients' event counts do not measure shared content. An older binary cannot account for new shared writes; do not run it against the upgraded state.
+**Upgrading:** back up with the current binary before changing versions. If enabling [accounts](accounts.md), stop prior listeners and rehearse a restore of this point first. Account state uses schema 3 and format-4 backups, both requiring the new binary. Since 0.11, new format-3 points also preserve the complete shared version history and contributors' non-secret attribution. No grants, cookies or pending invitations are restored. Verify and restore those points with 0.11 or later. Compare `team_versions` with `protected_team_versions` in the operator's `server status`; owner clients' event counts do not measure shared content. An older binary cannot account for new shared writes; do not run it against the upgraded state.
 
-For a local operator, `server verify POINT --details` reports the verified `point`, `format_version`, `known_arrivals` and `unknown_arrivals`, plus `includes_team_history` and `team_versions`. An older format reports `team_versions: null`, not a misleading zero. This does not open a running workspace. Omitting `--details` returns the original receipt shape. The team counts are not added to owner-device receipts.
+For a local operator, `server verify POINT --details` reports the verified `point`, `format_version`, `known_arrivals` and `unknown_arrivals`, plus `includes_team_history` and `team_versions`. An older format reports `team_versions: null`, not a misleading zero. This does not open a running workspace. Omitting `--details` returns the original receipt shape. Format 4 also reports `personal_versions` and `account_audit_events`. Personal notebook versions are separate from shared `team_versions`; check `personal_versions` against `protected_personal_versions` in server status. None of these counts is added to owner-device receipts. Verification uses a private temporary SQLite database: allow disk space for all notebook versions and indexes under `TMPDIR`.
 
 The 0.10 format-2 points preserve the server's first-receipt times in a separate checksummed stream; use a 0.10+ verifier and restorer. Format-1 points still restore. Earlier events without a recorded arrival stay unknown, even if an old sender retries. See [dated reviews](recall.md#review-a-period-as-it-was-known) for how that affects a historical cutoff.
 
@@ -207,6 +207,8 @@ trusticanum server pair --read-only
 ```
 
 Use the **separate** receipt, not a value derived from whichever directory was copied. The optional `--expect` guard rejects a different otherwise valid point before creating the destination. It does not replace checking the payloads or authenticate the source of the receipt.
+
+**For an account-enabled point:** follow [account recovery](accounts.md#upgrade-and-recovery) with the original issuer. Account identities and notebook ownership survive; enabled accounts, memberships, group rules, sessions and device credentials do not. Review the prior assignments in the audit log and grant access again.
 
 Start the HTTPS listener, then pair a fresh client. Restore preserves the workspace and server identity, redaction variable names and event sequence, **not** the prior grants, keys, pairing codes, backup configuration or coverage claims. Supply any required redaction values in the new service environment. Re-enroll a separate backup destination. If a surviving client has receipts newer than the point, the server may be behind; preserve that client and export its local history before reconciliation. Do not reset its cursor or delete the only remaining copy to force a connection. Recover documents separately via `library recover`.
 

@@ -30,8 +30,8 @@ const INVITE_BYTES: usize = 24;
 const TOKEN_BYTES: usize = 32;
 const DEVICE_PREFIX: &str = "td1.";
 const MAX_INVITE_SECS: u64 = 3600;
-const BROWSER_LIMIT_MS: i64 = 8 * 60 * 60 * 1000;
-const BROWSER_IDLE_MS: i64 = 30 * 60 * 1000;
+pub(in crate::journal) const BROWSER_LIMIT_MS: i64 = 8 * 60 * 60 * 1000;
+pub(in crate::journal) const BROWSER_IDLE_MS: i64 = 30 * 60 * 1000;
 const DENIED: &str = "Team access is not available for this credential";
 // Preserve a non-reusable fingerprint after revocation. This is access
 // metadata, not content: neither this table nor active grants enter backups.
@@ -41,7 +41,7 @@ const ISSUED_SCHEMA: &str = "
     ) WITHOUT ROWID;
 ";
 
-const SCHEMA: &str = "
+pub(in crate::journal) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS team_access (
         grant_id TEXT PRIMARY KEY NOT NULL,
         project_id TEXT NOT NULL,
@@ -75,7 +75,7 @@ fn hex(value: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn random_hex<const N: usize>() -> Result<String> {
+pub(in crate::journal) fn random_hex<const N: usize>() -> Result<String> {
     let mut bytes = [0u8; N];
     rustls::crypto::aws_lc_rs::default_provider()
         .secure_random
@@ -109,8 +109,10 @@ fn offer(db: &Connection, hash: &str, channel: Channel, now: i64) -> Result<Offe
         )
         .optional()?
         .context(DENIED)?;
+    let grant = grant_json(&raw)?;
+    ensure!(active_credential(db, &grant.grant_id, now)?, DENIED);
     Ok(Offer {
-        grant: grant_json(&raw)?,
+        grant,
         expires_at_ms,
     })
 }
@@ -130,7 +132,14 @@ fn authorize(db: &Connection, hash: &str, channel: Channel, now: i64) -> Result<
         )
         .optional()?;
     if let Some(raw) = raw {
-        return grant_json(&raw);
+        let grant = grant_json(&raw)?;
+        if active_credential(db, &grant.grant_id, now)? {
+            return Ok(grant);
+        }
+        if channel == Channel::Device {
+            return Err(RevokedCredential.into());
+        }
+        anyhow::bail!(DENIED);
     }
     // Only a known, retired proof warrants clearing the device credential.
     // Unknown server versions, unavailable databases and clock drift do not.
@@ -172,6 +181,78 @@ fn touch_browser(db: &Connection, hash: &str, expected: &Grant) -> Result<()> {
     Ok(())
 }
 
+// Credentials issued from the account console have a second, nonrenewable
+// lifetime and an explicit maintainer. Original operator grants are unchanged.
+fn active_credential(db: &Connection, grant: &str, now: i64) -> Result<bool> {
+    if !has_table(db, "account_credentials")? {
+        return Ok(true);
+    }
+    crate::journal::accounts::authorized_device(db, grant, now)
+}
+
+/// Both operator and project-manager issuance run inside the authorizing transaction.
+pub(in crate::journal) fn issue(
+    tx: &Connection,
+    grant: Grant,
+    lifetime_secs: u64,
+) -> Result<Invitation> {
+    let Grant {
+        project_id: project,
+        member,
+        device,
+        channel,
+        ..
+    } = &grant;
+    for id in [project, member, device] {
+        validate_id(id)?;
+    }
+    ensure!(
+        (1..=MAX_INVITE_SECS).contains(&lifetime_secs),
+        "Choose a team invite expiry of 1–3600 seconds"
+    );
+    let code = random_hex::<INVITE_BYTES>()?;
+    ensure!(
+        !tx.is_autocommit(),
+        "Invitation requires an authorization transaction"
+    );
+    if has_table(tx, "account_users")? {
+        ensure!(
+            !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM account_users WHERE personal_id=?1)",
+                [project],
+                |row| row.get::<_, bool>(0)
+            )?,
+            "Personal notebooks cannot be shared"
+        );
+    }
+    let now = now_ms()?;
+    let expires_at_ms = now
+        .checked_add((lifetime_secs as i64) * 1000)
+        .context("Clock out of range")?;
+    tx.execute(
+        "INSERT INTO team_access(grant_id,project_id,member,channel,grant_json,invite_hash,
+                                     invite_issued_at,invite_expires_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            grant.grant_id,
+            project,
+            member,
+            channel_name(*channel),
+            serde_json::to_string(&grant)?,
+            digest(code.as_bytes()),
+            now,
+            expires_at_ms
+        ],
+    )?;
+    Ok(Invitation {
+        offer: Offer {
+            grant,
+            expires_at_ms,
+        },
+        code,
+    })
+}
+
 impl Journal {
     #[allow(clippy::too_many_arguments)] // The issuer must explicitly choose each grant field.
     pub fn team_invite(
@@ -185,13 +266,6 @@ impl Journal {
         lifetime_secs: u64,
     ) -> Result<Invitation> {
         self.require_https_server()?;
-        for id in [project, member, device] {
-            validate_id(id)?;
-        }
-        ensure!(
-            (1..=MAX_INVITE_SECS).contains(&lifetime_secs),
-            "Choose a team invite expiry of 1–3600 seconds"
-        );
         let grant = Grant {
             workspace_id: self.workspace_id().to_owned(),
             server_id: self.device_id().to_owned(),
@@ -203,39 +277,14 @@ impl Journal {
             channel,
             device: device.into(),
         };
-        let code = random_hex::<INVITE_BYTES>()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
         store::setup(&tx)?;
-        let now = now_ms()?;
-        let expires_at_ms = now
-            .checked_add((lifetime_secs as i64) * 1000)
-            .context("Clock out of range")?;
-        tx.execute(
-            "INSERT INTO team_access(grant_id,project_id,member,channel,grant_json,invite_hash,
-                                     invite_issued_at,invite_expires_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![
-                grant.grant_id,
-                project,
-                member,
-                channel_name(channel),
-                serde_json::to_string(&grant)?,
-                digest(code.as_bytes()),
-                now,
-                expires_at_ms
-            ],
-        )?;
+        let invitation = issue(&tx, grant, lifetime_secs)?;
         tx.commit()?;
-        Ok(Invitation {
-            offer: Offer {
-                grant,
-                expires_at_ms,
-            },
-            code,
-        })
+        Ok(invitation)
     }
 
     pub fn team_members(&self) -> Result<Vec<Grant>> {
@@ -254,7 +303,14 @@ impl Journal {
              ORDER BY project_id,member,grant_id",
         )?;
         let rows = stmt.query_map(params![now, BROWSER_IDLE_MS], |r| r.get::<_, String>(0))?;
-        rows.map(|raw| grant_json(&raw?)).collect()
+        let mut members = Vec::new();
+        for row in rows {
+            let grant = grant_json(&row?)?;
+            if active_credential(&self.db, &grant.grant_id, now)? {
+                members.push(grant);
+            }
+        }
+        Ok(members)
     }
 
     pub fn team_revoke(&mut self, grant_id: &str) -> Result<usize> {
@@ -436,6 +492,18 @@ impl Journal {
             ensure!(authorize(&tx, &hash, channel, now_ms()?)? == grant, DENIED);
         }
         tx.commit()?;
+        // Best-effort, minute-granularity activity metadata; it never
+        // prolongs a device's absolute expiry or changes a write receipt.
+        if channel == Channel::Device
+            && !matches!(reply, Reply::Status { .. })
+            && let Ok(now) = now_ms()
+        {
+            let _ = self.db.execute(
+                "UPDATE team_access SET last_seen_at=?1
+                WHERE token_hash=?2 AND revoked=0 AND last_seen_at<=?1-60000",
+                params![now, hash],
+            );
+        }
         // Never translate a failed post-commit permission check into
         // validation failure: its delivery outcome is uncertain.
         ensure!(self.team_check(token, channel)? == grant, DENIED);

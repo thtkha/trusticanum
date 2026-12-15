@@ -53,14 +53,18 @@ impl Web {
         Ok(Response::Asset(bytes.clone(), mime))
     }
 
-    fn permits_post(&self, head: &Head) -> bool {
-        self.authority(head)
-            && head.origin.as_deref() == Some(&self.origin)
-            && head
-                .fetch_site
-                .as_deref()
-                .is_none_or(|value| value == "same-origin")
+    pub(super) fn permits_post(&self, head: &Head) -> bool {
+        permits_post(&self.origin, head)
     }
+}
+
+pub(super) fn permits_post(origin: &str, head: &Head) -> bool {
+    origin.strip_prefix("https://") == Some(head.host.as_str())
+        && head.origin.as_deref() == Some(origin)
+        && head
+            .fetch_site
+            .as_deref()
+            .is_none_or(|value| value == "same-origin")
 }
 
 fn asset(root: &Path, name: &'static str) -> Result<Arc<[u8]>> {
@@ -80,12 +84,43 @@ fn asset(root: &Path, name: &'static str) -> Result<Arc<[u8]>> {
 pub(super) enum SessionCookie {
     Set(String),
     Clear,
+    Login(String),
+    Account(String),
+    ClearAccount,
 }
 
 impl SessionCookie {
     pub(super) fn write(self, out: &mut impl Write) -> Result<()> {
         const FLAGS: &str = "; Path=/; Secure; HttpOnly; SameSite=Strict";
         match self {
+            Self::Login(token) => {
+                ensure!(valid_digest(&token), "Invalid sign-in transaction");
+                write!(
+                    out,
+                    "Set-Cookie: {}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600\r\n",
+                    super::account::FLOW_COOKIE
+                )?;
+            }
+            Self::Account(token) => {
+                ensure!(valid_digest(&token), "Invalid account credential");
+                write!(
+                    out,
+                    "Set-Cookie: {}={token}{FLAGS}\r\n",
+                    super::account::COOKIE
+                )?;
+                write!(
+                    out,
+                    "Set-Cookie: {}={FLAGS}; Max-Age=0\r\n",
+                    super::account::FLOW_COOKIE
+                )?;
+                // Do not surface a previous visitor's legacy browser grant on sign out.
+                Self::Clear.write(out)?;
+            }
+            Self::ClearAccount => {
+                for name in [super::account::COOKIE, super::account::FLOW_COOKIE] {
+                    write!(out, "Set-Cookie: {name}={FLAGS}; Max-Age=0\r\n")?;
+                }
+            }
             Self::Set(token) => {
                 ensure!(valid_digest(&token), "Invalid session credential");
                 write!(out, "Set-Cookie: {COOKIE}={token}{FLAGS}\r\n")?;
@@ -99,6 +134,10 @@ impl SessionCookie {
 }
 
 fn session_token(head: &Head) -> Result<Option<&str>> {
+    cookie(head, COOKIE)
+}
+
+pub(super) fn cookie<'a>(head: &'a Head, expected: &str) -> Result<Option<&'a str>> {
     let Some(header) = head.cookie.as_deref() else {
         return Ok(None);
     };
@@ -116,7 +155,7 @@ fn session_token(head: &Head) -> Result<Option<&str>> {
                     .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)),
             "Invalid cookie header"
         );
-        if name == COOKIE {
+        if name == expected {
             ensure!(
                 token.is_none() && valid_digest(value),
                 "Invalid session credential"
@@ -195,7 +234,7 @@ fn object<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|_| Unprocessable.into())
 }
 
-fn json_body<T: DeserializeOwned>(head: &Head, body: &[u8]) -> Result<T> {
+pub(super) fn json_body<T: DeserializeOwned>(head: &Head, body: &[u8]) -> Result<T> {
     ensure!(
         head.content_type
             .as_deref()

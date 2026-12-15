@@ -1,5 +1,5 @@
 //! Deliberately narrow HTTP/1.1 endpoint: one fixed-length RPC per TLS
-//! connection. No redirects, request pipelining, open-ended filesystem routes
+//! connection. No user-supplied redirects, pipelining, open-ended filesystem routes
 //! or logs of header or payload contents. Legacy grants also work over SSH.
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -17,21 +17,27 @@ use rustls::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 
+mod account;
+mod oidc;
+pub use account::AccountConfig;
 mod team;
 
 const MAX_HEADER: usize = 8192;
 const CONNECTIONS: usize = 12;
 const DEADLINE: Duration = Duration::from_secs(60);
+// The three-file site embeds the licensed interface font in its stylesheet.
+// Allow data fonts only; no external font URLs, styles or inline scripts.
 const SECURITY_HEADERS: &str = "Cache-Control: no-store\r\n\
     Cross-Origin-Resource-Policy: same-origin\r\n\
     X-Content-Type-Options: nosniff\r\n\
     X-Frame-Options: DENY\r\n\
     Referrer-Policy: same-origin\r\n\
-    Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
+    Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
 
 enum Response {
     Json(Vec<u8>),
     BrowserJson(Vec<u8>, team::SessionCookie),
+    SignIn(Option<String>),
     Asset(Arc<[u8]>, &'static str),
     Library(std::fs::File, u64),
 }
@@ -46,6 +52,7 @@ struct Server {
     id: String,
     browse: super::browse::BrowseCache,
     web: Option<team::Web>,
+    accounts: Option<account::Service>,
 }
 
 pub fn serve(root: &Path, address: SocketAddr, certificate: &Path, key: &Path) -> Result<()> {
@@ -74,8 +81,42 @@ pub fn serve_configured<T>(
     web: Option<(&Path, &str)>,
     on_ready: impl FnOnce(&Journal) -> Result<T>,
 ) -> Result<()> {
-    let store = Journal::open(root)?;
+    serve_with_accounts(root, address, certificate, key, web, None, on_ready)
+}
+
+/// An account API may be deployed without static web assets. If both are
+/// present they must use the exact same configured HTTPS origin.
+pub fn serve_with_accounts<T>(
+    root: &Path,
+    address: SocketAddr,
+    certificate: &Path,
+    key: &Path,
+    web: Option<(&Path, &str)>,
+    accounts: Option<AccountConfig>,
+    on_ready: impl FnOnce(&Journal) -> Result<T>,
+) -> Result<()> {
+    let mut store = Journal::open(root)?;
     store.require_https_server()?;
+    // Account-enabled state must have a single admission policy and replay
+    // cache. Preserve legacy owner-only multi-address listeners, but require
+    // them all to stop before the first account-enabled start.
+    let lease = std::fs::File::open(store.directory())?;
+    if accounts.is_some() {
+        lease.try_lock()
+    } else {
+        lease.try_lock_shared()
+    }
+    .context("Another HTTPS listener is using this server directory")?;
+    ensure!(
+        accounts.is_some() || !crate::journal::has_table(&store.db, "account_policy")?,
+        "This server has accounts. Restore the OIDC configuration before serving it."
+    );
+    if let (Some((_, origin)), Some(config)) = (web, accounts.as_ref()) {
+        ensure!(
+            super::canonical_origin(origin)? == super::canonical_origin(&config.origin)?,
+            "Account and web origins must match"
+        );
+    }
     let web = web
         .map(|(path, origin)| team::Web::load(path, origin))
         .transpose()?;
@@ -90,6 +131,9 @@ pub fn serve_configured<T>(
     .context("Load server certificate and key")?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let listener = TcpListener::bind(address).context("Bind the workspace HTTPS endpoint")?;
+    let accounts = accounts
+        .map(|config| account::Service::new(&mut store, config))
+        .transpose()?;
     let _ready_guard = on_ready(&store)?;
     let server = Arc::new(Server {
         tls: Arc::new(config),
@@ -97,6 +141,7 @@ pub fn serve_configured<T>(
         id: store.device_id().to_owned(),
         browse: Default::default(),
         web,
+        accounts,
     });
     eprintln!(
         "Trusticanum HTTPS ready on {} (workspace {})",
@@ -184,6 +229,25 @@ impl Server {
             Ok(Response::BrowserJson(reply, cookie)) => {
                 write_reply(&mut tls, "application/json", &reply, Some(cookie))?;
             }
+            Ok(Response::SignIn(session)) => {
+                let target = if session.is_some() {
+                    "/"
+                } else {
+                    "/#sign-in-failed"
+                };
+                let headers = SECURITY_HEADERS.replace(
+                    "Referrer-Policy: same-origin",
+                    "Referrer-Policy: no-referrer",
+                );
+                write!(
+                    tls,
+                    "HTTP/1.1 303 See Other\r\nLocation: {target}\r\nContent-Length: 0\r\n{headers}Connection: close\r\n"
+                )?;
+                if let Some(token) = session {
+                    team::SessionCookie::Account(token).write(&mut tls)?;
+                }
+                tls.write_all(b"\r\n")?;
+            }
             Ok(Response::Asset(bytes, mime)) => {
                 write_reply(&mut tls, mime, &bytes, None)?;
             }
@@ -193,6 +257,24 @@ impl Server {
                     "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n{SECURITY_HEADERS}Connection: close\r\n\r\n"
                 )?;
                 io::copy(&mut file.take(length), &mut tls)?;
+            }
+            Err(error) if error.is::<crate::journal::accounts::Problem>() => {
+                let code = error
+                    .downcast_ref::<crate::journal::accounts::Problem>()
+                    .unwrap()
+                    .0;
+                let status = if code == "stale" {
+                    "409 Conflict"
+                } else {
+                    "422 Unprocessable Content"
+                };
+                let data = serde_json::to_vec(&serde_json::json!({"error":code}))?;
+                write!(
+                    tls,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{SECURITY_HEADERS}Connection: close\r\n\r\n",
+                    data.len()
+                )?;
+                tls.write_all(&data)?;
             }
             Err(error) => {
                 let revoked = error.is::<crate::journal::team::RevokedCredential>();
@@ -230,7 +312,13 @@ impl Server {
         rx: &mut BufReader<&mut StreamOwned<ServerConnection, Deadline>>,
     ) -> Result<Response> {
         let head = read_head(rx)?;
-        if head.method == Method::Get {
+        if head.method == Method::Get && !head.path.starts_with(account::CALLBACK) {
+            if self.web.is_none()
+                && head.path == "/"
+                && let Some(service) = &self.accounts
+            {
+                return service.api_landing(&head);
+            }
             return self
                 .web
                 .as_ref()
@@ -240,6 +328,16 @@ impl Server {
         let mut store = Journal::open(&self.root)?;
         ensure!(store.device_id() == self.id, "Workspace directory changed");
         store.require_https_server()?;
+        if head.path.starts_with("/v3/") {
+            return account::dispatch(
+                self.accounts.as_ref(),
+                self.web.as_ref(),
+                &mut store,
+                &head,
+                rx.get_ref().sock.socket.peer_addr()?.ip(),
+                rx,
+            );
+        }
         if head.path.starts_with("/v2/") {
             return team::dispatch(self.web.as_ref(), &mut store, &head, rx);
         }

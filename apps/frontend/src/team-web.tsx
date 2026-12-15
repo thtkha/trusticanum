@@ -1,8 +1,11 @@
-import { Moon, Sun, UsersRound } from "lucide-react";
+import "./index.css";
+import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { browserTeamClient } from "./team-client";
-import { TeamPanel } from "./team-panel";
+import { AccountEntry } from "./account-web";
+import { BrandMark } from "./brand";
+import { ReadingType } from "./reading-type";
+import { WorkspaceHelp } from "./workspace-help";
 
 function TeamWeb() {
   const [theme, setTheme] = useState<"light" | "dark" | null>(null);
@@ -16,15 +19,20 @@ function TeamWeb() {
   const dark = theme === null ? systemDark : theme === "dark";
   return <div className="team-web" data-theme={dark ? "dark" : "light"}>
     <header className="team-web-header">
-      <a className="team-wordmark" href="/" aria-label="Trusticanum team home">
-        <span><UsersRound aria-hidden="true" /></span> Trusticanum <small>Teams</small>
-      </a>
-      <button className="team-button team-theme" type="button" aria-label={dark ? "Use light theme" : "Use dark theme"}
-        title={dark ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(dark ? "light" : "dark")}>
-        {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
-      </button>
+      <div className="team-wordmark">
+        <BrandMark /> <span>Trusticanum</span>
+      </div>
+      <div className="team-web-context">
+        <span title={location.host}>{location.host}</span>
+        <ReadingType />
+        <WorkspaceHelp browser />
+        <button className="team-button team-quiet team-theme" type="button" aria-label={dark ? "Use light theme" : "Use dark theme"}
+          title={dark ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(dark ? "light" : "dark")}>
+          {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+        </button>
+      </div>
     </header>
-    <main><TeamPanel api={browserTeamClient} /></main>
+    <main><AccountEntry /></main>
   </div>;
 }
 

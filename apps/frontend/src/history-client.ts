@@ -59,6 +59,31 @@ export interface Pairing {
   ca_sha256: Maybe<string>;
 }
 
+export interface ExclusionReview {
+  device_id: string;
+  path: string;
+  project_folder: string;
+  project_id: string;
+}
+
+export type ExclusionAction =
+  | { action: "exclude_folder"; review: ExclusionReview }
+  | { action: "remove_exclusion"; path: string; deviceId: string };
+
+export interface SavedArchive {
+  path: string;
+  workspace_id: string;
+  project_id: Maybe<string>;
+  events: number;
+  sha256: string;
+}
+
+export interface ArchiveReview extends SavedArchive {
+  selection: number;
+  target_workspace: string;
+  restore_new: boolean;
+}
+
 export type JournalAction =
   { action: "link_project"; value: string; expectedFolder: string } |
   { action: "unlink_project"; value: string; expectedFolder: string } |
@@ -145,6 +170,18 @@ export const historyClient = {
     invoke<Pairing>("history_pair_preview", { url, code, receiveOnly }),
   pairConfirm: (review: Pairing, code: string, browseOnly = false) =>
     invoke<JournalStatus>("history_pair_confirm", { review, code, ...(browseOnly && { browseOnly }) }),
+  openWorkspace: (serverId: string, origin: string) =>
+    invoke<void>("history_open_workspace", { serverId, origin }),
+  previewExclusion: () => invoke<ExclusionReview | null>("history_exclusion_preview"),
+  excludeFolder: (review: ExclusionReview) => invoke<JournalStatus>("history_exclude_folder", { review }),
+  removeExclusion: (path: string, deviceId: string) =>
+    invoke<JournalStatus>("history_remove_exclusion", { path, deviceId }),
+  exportArchive: (deviceId: string, workspaceId: string, project?: string) =>
+    invoke<SavedArchive | null>("history_archive_export", { deviceId, workspaceId, project }),
+  verifyArchive: () => invoke<ArchiveReview | null>("history_archive_review"),
+  cancelArchiveReview: (ticket: number) => invoke<void>("history_archive_cancel", { ticket }),
+  importArchive: (ticket: number, sha256: string) =>
+    invoke<{ inserted: number; replayed: number }>("history_archive_import", { ticket, sha256 }),
   list: (args: TimelineFilter & { before?: number }) =>
     invoke<TimelinePage>("history_list", { ...args }),
   get: (eventId: string, project: string) => invoke<JournalEvent>("history_get", { eventId, project }),

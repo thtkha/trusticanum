@@ -17,6 +17,82 @@ pub(super) struct Args {
     #[command(subcommand)]
     action: Action,
 }
+#[derive(clap::Args)]
+struct IdentityOptions {
+    /// Enable generic OIDC at one issuer. Register WEB_ORIGIN/v3/oidc/callback.
+    #[arg(long, requires_all=["oidc_client_id","web_origin"])]
+    oidc_issuer: Option<String>,
+    /// Authorization-code client registered with the identity provider.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_client_id: Option<String>,
+    /// Private (0600) secret file. Omit for a public client. PKCE is always used.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_secret_file: Option<PathBuf>,
+    /// Explicitly require client_secret_post rather than the normal HTTP Basic.
+    #[arg(long, requires = "oidc_secret_file")]
+    oidc_secret_post: bool,
+    /// Optional PEM CA bundle for a private identity provider.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_ca: Option<PathBuf>,
+    /// Sign-in button label, e.g. Company SSO.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_name: Option<String>,
+    /// Extra scope, repeatable. Only claims from signed ID tokens are accepted.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_scope: Vec<String>,
+    /// A signed ID-token array of exact group names. No implicit roles.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_groups_claim: Option<String>,
+    /// Admit only accounts in this group (also applies to administrators).
+    #[arg(
+        long,
+        requires = "oidc_groups_claim",
+        conflicts_with = "oidc_allow_signup"
+    )]
+    oidc_allowed_group: Option<String>,
+    /// Explicitly allow any user admitted by this issuer/client to register.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_allow_signup: bool,
+    /// Bootstrap the first administrator only for this exact issuer subject.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_bootstrap_subject: Option<String>,
+    /// Explicitly expose administrative API actions to server administrators.
+    #[arg(long, requires = "oidc_issuer")]
+    oidc_admin_api: bool,
+}
+
+impl IdentityOptions {
+    fn config(
+        self,
+        origin: Option<&str>,
+        backup_to: Option<PathBuf>,
+    ) -> Result<Option<https::AccountConfig>> {
+        let Some(issuer) = self.oidc_issuer else {
+            return Ok(None);
+        };
+        Ok(Some(https::AccountConfig {
+            origin: origin
+                .context("Specify --web-origin for sign-in")?
+                .to_owned(),
+            issuer,
+            client_id: self.oidc_client_id.context("Specify --oidc-client-id")?,
+            secret_file: self.oidc_secret_file,
+            secret_post: self.oidc_secret_post,
+            ca: self.oidc_ca,
+            label: self
+                .oidc_name
+                .unwrap_or_else(|| "Single sign-on".to_owned()),
+            scopes: self.oidc_scope,
+            groups_claim: self.oidc_groups_claim,
+            allowed_group: self.oidc_allowed_group,
+            allow_signup: self.oidc_allow_signup,
+            bootstrap_subject: self.oidc_bootstrap_subject,
+            admin_api: self.oidc_admin_api,
+            backup_to,
+        }))
+    }
+}
+
 #[derive(clap::Subcommand)]
 enum Action {
     /// Create a server profile. No listener or device access is enabled yet.
@@ -48,9 +124,11 @@ enum Action {
         /// Optional directory containing just the compiled team web assets.
         #[arg(long, requires = "web_origin")]
         web_root: Option<PathBuf>,
-        /// Exact public HTTPS origin of the optional web reader, including nonstandard port.
-        #[arg(long, requires = "web_root")]
+        /// Exact public HTTPS origin for browser login or the optional web reader.
+        #[arg(long)]
         web_origin: Option<String>,
+        #[command(flatten)]
+        identity: Box<IdentityOptions>,
         /// TLS private key in PEM.
         #[arg(long)]
         key: PathBuf,
@@ -90,6 +168,13 @@ enum Action {
         project: Option<String>,
         #[arg(long, requires = "project")]
         member: Option<String>,
+    },
+    /// Local operator: inspect verified identities and their server roles.
+    Accounts,
+    /// Recover admin access for an existing verified account ID, including after restore.
+    RecoverAdmin {
+        #[arg(long)]
+        user: String,
     },
     /// Show the owner's devices. Team members are listed separately.
     Devices,
@@ -163,10 +248,16 @@ pub(super) fn run(args: Args) -> Result<()> {
         backup_interval,
         web_root,
         web_origin,
+        identity,
     } = args.action
     {
         let web = web_root.as_deref().zip(web_origin.as_deref());
-        return https::serve_configured(&dir, listen, &cert, &key, web, |journal| {
+        let accounts = identity.config(web_origin.as_deref(), backup_to.clone())?;
+        ensure!(
+            web_origin.is_none() || web.is_some() || accounts.is_some(),
+            "--web-origin requires --web-root or --oidc-issuer"
+        );
+        return https::serve_with_accounts(&dir, listen, &cert, &key, web, accounts, |journal| {
             backup_to
                 .map(|destination| {
                     backup::Scheduler::start(
@@ -189,7 +280,9 @@ pub(super) fn run(args: Args) -> Result<()> {
             );
             Journal::init(&dir, workspace, redact_env.clone())?
         }
-        Action::TeamMembers | Action::Devices | Action::Status => Journal::open_read_only(&dir)?,
+        Action::TeamMembers | Action::Devices | Action::Accounts | Action::Status => {
+            Journal::open_read_only(&dir)?
+        }
         _ => Journal::open(&dir)?,
     };
     if let Action::Adopt { ref workspace } = args.action {
@@ -204,6 +297,11 @@ pub(super) fn run(args: Args) -> Result<()> {
         server.require_server()?;
     }
     match args.action {
+        Action::Accounts => print_json(&server.accounts()?),
+        Action::RecoverAdmin { user } => {
+            server.recover_admin(&user)?;
+            print_json(&serde_json::json!({"admin":user,"sign_in_required":true}))
+        }
         Action::Backup { to } => print_json(&server.backup(&to)?),
         Action::Pair {
             read_only,
@@ -256,6 +354,8 @@ pub(super) fn run(args: Args) -> Result<()> {
                 "devices": server.devices()?.len(),
                 "team_versions":team.team_versions,
                 "protected_team_versions":team.protected_team_versions,
+                "personal_versions":team.personal_versions,
+                "protected_personal_versions":team.protected_personal_versions,
                 "paused": st.paused,
                 "https_enabled": server.require_https_server().is_ok(),
                 "backup": report.backup,

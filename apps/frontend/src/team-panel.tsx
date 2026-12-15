@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowRight, BookOpenText, ChevronRight, CircleAlert, Copy, FileCheck2, GitBranch, Link2,
-  LockKeyhole, Plus, Search, ShieldCheck, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenText, ChevronRight, CircleAlert, Copy, FileCheck2, FileText, GitBranch,
+  Link2, LockKeyhole, Paperclip, Plus, RefreshCw, Search, Share2, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -15,6 +15,7 @@ const accessLost = "Access ended. No project content is shown. Ask the owner for
 const unavailable = "The shared workspace did not complete that request. Try again.";
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const kindText = { evidence: "Evidence", decision: "Decision", iteration: "Iteration" };
+const kindIcon = { evidence: Paperclip, decision: FileText, iteration: GitBranch };
 const nowText = (ms: number) => clock.format(ms) + " UTC";
 const showError = (error: unknown) => error instanceof Error ? error.message : unavailable;
 const secureOrigin = (value: string) => {
@@ -102,20 +103,35 @@ function SavedConnection({ api, dirty, onForgot }: { api: TeamClient; dirty: boo
   </section>;
 }
 
-export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChange?: (dirty: boolean) => void }) {
-  const [grant, setGrant] = useState<Grant | null>(null);
-  const [origin, setOrigin] = useState("");
+interface BoundNotebook {
+  /** Current grant from the verified account dashboard, not browser storage. */
+  lease: Grant;
+  name: string;
+  role: string;
+  private?: boolean;
+  onAccessLost?: () => void;
+  reviewCopy?: (record: TeamRecord, close: () => void) => ReactNode;
+}
+
+export function TeamPanel({ api, onDirtyChange, notebook, toolbar, device }: {
+  device?: { origin: string; setOrigin: (origin: string) => void };
+  api: TeamClient; onDirtyChange?: (dirty: boolean) => void; notebook?: BoundNotebook; toolbar?: ReactNode;
+}) {
+  const [grant, setGrant] = useState<Grant | null>(() => notebook?.lease ?? null);
+  const origin = device?.origin ?? "";
   const [offer, setOffer] = useState<Offer | null>(null);
-  const [busy, setBusy] = useState<"opening" | "invitation" | "logout" | null>("opening");
+  const [busy, setBusy] = useState<"opening" | "invitation" | "logout" | null>(notebook ? null : "opening");
   const [error, setError] = useState("");
   const [authIssue, setAuthIssue] = useState("");
   const [notice, setNotice] = useState("");
   const [dirty, setDirty] = useState(false);
   const source = useRef(api);
   source.current = api;
+  const bound = useRef(notebook);
+  bound.current = notebook;
   const code = useRef<HTMLInputElement>(null);
   const reserved = useRef<{ code: string; origin: string } | null>(null);
-  const current = useRef<Grant | null>(null);
+  const current = useRef(grant);
   const epoch = useRef(0);
   const checking = useRef(0);
   const logoutHold = useRef(false);
@@ -143,8 +159,9 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
     setDirty(false);
     setAuthIssue("");
     setBusy(null);
-    setError(accessLost);
+    setError(bound.current ? "Access changed. Records in this space are hidden." : accessLost);
     lock(true);
+    bound.current?.onAccessLost?.();
   }, [lock]);
 
   const checkSession = useCallback(async (conceal = true, initial = false) => {
@@ -185,7 +202,26 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
     }
   }, [lock, onAccessError]);
 
+  const verifiedLease = notebook?.lease;
+  useLayoutEffect(() => {
+    if (!verifiedLease || (current.current && sameGrant(current.current, verifiedLease))) return;
+    // A scoped denial hides the notebook immediately. Only another freshly
+    // checked account dashboard can supply a new lease and reopen it.
+    epoch.current++;
+    checking.current++;
+    current.current = verifiedLease;
+    setGrant(verifiedLease);
+    setError("");
+    setAuthIssue("");
+    setBusy(null);
+    lock(false);
+  }, [verifiedLease, lock]);
+
+  const standalone = notebook === undefined;
   useEffect(() => {
+    // Bound notebooks use the account page's session lock. A second focus
+    // check here can independently fail and strand the user behind two locks.
+    if (!standalone) return;
     void checkSession(true, true);
     const hide = () => {
       checking.current++;
@@ -211,7 +247,7 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
       window.removeEventListener("focus", recheck);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [api.channel, checkSession, lock]);
+  }, [api.channel, checkSession, lock, standalone]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -227,10 +263,10 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
 
   useEffect(() => {
     if (grant) {
-      if (document.visibilityState === "hidden") lock(true);
-      heading.current?.focus();
+      if (standalone && document.visibilityState === "hidden") lock(true);
+      heading.current?.focus({ preventScroll: true });
     }
-  }, [grant, lock]);
+  }, [grant, lock, standalone]);
 
   function clearOffer() {
     reserved.current = null;
@@ -245,7 +281,7 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
     const value = teamCode(code.current?.value ?? "");
     if (code.current) code.current.value = "";
     if (!host || !/^[0-9a-f]{48}$/.test(value)) {
-      setError(!host ? "Enter the full HTTPS workspace origin, without a path." : "Enter the 48-character invitation code from the owner.");
+      setError(!host ? "Enter the full HTTPS workspace origin, without a path." : api.channel === "device" ? "Enter the 48-character project invitation or device code." : "Enter the 48-character invitation code from the owner.");
       code.current?.focus();
       return;
     }
@@ -349,14 +385,25 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
 
   const displayOrigin = reserved.current?.origin ?? "";
   const generatedProject = grant && /^[0-9a-f]{32}$/.test(grant.project_id);
-  return <section className="team-panel" aria-label="Shared team projects">
+  const sectionName = notebook?.private ? "Personal notebook" : "Shared workspace";
+  const headingText = notebook?.name ?? (grant ? (generatedProject ? grant.workspace_id : grant.project_id) : "Join a project");
+  return <section className={grant ? "team-panel team-panel-connected" : "team-panel team-panel-guest"}
+    aria-label={notebook ? sectionName : "Shared team projects"}>
     <header className="team-top">
-      <div>
-        <p className="team-kicker"><UsersRound aria-hidden="true" /> Shared workspace</p>
-        <h2 tabIndex={-1} ref={heading}>{grant ? (generatedProject ? grant.workspace_id : grant.project_id) : "Join a project"}</h2>
-        {generatedProject && <p className="team-project-id">Project <Key value={grant.project_id} /></p>}
+      <div className="team-heading">
+        {notebook || api.channel === "browser"
+          ? <h1 tabIndex={-1} ref={heading} data-account-heading>{headingText}</h1>
+          : <h2 tabIndex={-1} ref={heading}>{headingText}</h2>}
+        {generatedProject && !notebook && <p className="team-project-id">Project <Key value={grant.project_id} /></p>}
+        {notebook?.private && <p className="team-project-id">Only your account can open these records in the app. The operator controls storage and backups.</p>}
+        {notebook && !notebook.private && <p className="team-project-id">Shared with people and agents who have access to this project.</p>}
       </div>
-      {grant && <div className="team-identity">
+      {grant && notebook ? <div className="team-top-actions">
+        <span className="team-badge team-scope" title={sectionName}>
+          {notebook.private ? <LockKeyhole aria-hidden="true" /> : <UsersRound aria-hidden="true" />} {notebook.role}
+        </span>
+        {toolbar}
+      </div> : grant && <div className="team-identity">
         <p><strong>{grant.member}</strong> · {grant.role === "editor" ? "Editor" : "Read-only"}</p>
         <p>{!generatedProject && <>{grant.workspace_id} · </>}{grant.device}</p>
         <button type="button" className="team-button team-quiet" onClick={() => void logout()} disabled={!!busy}>Sign out</button>
@@ -376,10 +423,12 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
     {api.channel === "device" && api.saved && api.forget && !busy && !offer && (!grant || authIssue) &&
       <SavedConnection api={api} dirty={dirty} onForgot={forgot} />}
     {busy === "opening" ? <Notice>Checking access…</Notice> : null}
-    {!grant && busy !== "opening" && <div className="team-join-wrap">
-      {offer ? <section className="team-join-card" aria-label="Review invitation">
-        <div className="team-card-icon"><ShieldCheck aria-hidden="true" /></div>
-        <h3>Review your invitation</h3>
+    {!grant && busy !== "opening" && notebook && <div className="team-actions">
+      <button className="team-button" type="button" onClick={notebook.onAccessLost}>Check access</button>
+    </div>}
+    {!grant && busy !== "opening" && !notebook && <div className="team-join-wrap">
+      {offer ? <section className="team-join-card" aria-label={device ? "Review connection" : "Review invitation"}>
+        <h3>{device ? "Review your connection" : "Review your invitation"}</h3>
         <p>Access is limited to this project. Joining does not send files, history or credentials from another workspace.</p>
         <dl className="team-facts">
           <div><dt>Server</dt><dd>{displayOrigin}</dd></div>
@@ -397,24 +446,27 @@ export function TeamPanel({ api, onDirtyChange }: { api: TeamClient; onDirtyChan
           <button type="button" className="team-button" disabled={!!busy} onClick={clearOffer}>Cancel</button>
         </div>
       </section> : <form className="team-join-card" onSubmit={preview}>
-        <div className="team-card-icon"><LockKeyhole aria-hidden="true" /></div>
-        <h3>Use an invitation</h3>
-        <p>Get a one-time code from the project owner. Review the project and the role before accepting.</p>
-        {api.channel === "device" && <label>Workspace URL
+        <h3>{device ? "Connect a project" : "Use an invitation"}</h3>
+        {api.channel === "device"
+          ? <p>Use a code for this desktop. To get one or to use your private notebook, sign in on the web.</p>
+          : <p>Get a one-time code from the project owner. Review the project and the role before accepting.</p>}
+        {device && <label>Workspace URL
           <input type="url" required placeholder="https://workspace.example" value={origin}
-            onChange={event => setOrigin(event.currentTarget.value)} />
+            disabled={!!busy} onChange={event => device.setOrigin(event.currentTarget.value)} />
         </label>}
-        <label>Invitation code
-          <input type="password" ref={code} required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={70} />
+        <label>{device ? "Project invitation or device code" : "Invitation code"}
+          {/* A code entered for one host must never follow an edit to another host. */}
+          <input key={origin} type="password" ref={code} disabled={!!busy} required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={70} />
         </label>
         <div className="team-actions">
-          <button className="team-button team-primary" disabled={!!busy} type="submit">{busy ? "Checking…" : "Review invitation"} <ArrowRight aria-hidden="true" /></button>
+          <button className="team-button team-primary" disabled={!!busy} type="submit">{busy ? "Checking…" : device ? "Review connection" : "Review invitation"} <ArrowRight aria-hidden="true" /></button>
           {error && <button className="team-button" type="button" disabled={!!busy} onClick={() => { setBusy("opening"); setError(""); void checkSession(true, true); }}>Check session</button>}
         </div>
       </form>}
     </div>}
     {grant && <div className="team-lease" ref={screen}>
-      <Ledger key={grant.grant_id} api={api} grant={grant} onAccessError={onAccessError} onDirty={setDirty} />
+      <Ledger key={grant.grant_id} api={api} grant={grant} onAccessError={onAccessError} onDirty={setDirty}
+        personal={notebook?.private ?? false} reviewCopy={notebook?.reviewCopy} />
     </div>}
   </section>;
 }
@@ -423,11 +475,15 @@ function RecordList({ rows, selected, onOpen, history = false }: {
   rows: Summary[]; selected?: string; onOpen: (key: string) => void; history?: boolean;
 }) {
   return <ul className="team-list">
-    {rows.map(row => <li key={row.key}>
+    {rows.map(row => {
+      const Icon = kindIcon[row.kind];
+      return <li key={row.key}>
       <button type="button" className="team-list-item" aria-current={row.key === selected ? "true" : undefined} onClick={() => onOpen(row.key)}>
-        <span>
+        <Icon className="team-list-icon" aria-hidden="true" />
+        <span className="team-list-title">
           <strong>{row.title}</strong>
-          <small>{row.member} · {nowText(row.created_at_ms)}</small>
+          <small>{kindText[row.kind]} · {row.member}</small>
+          <small>{nowText(row.created_at_ms)}</small>
         </span>
         <span className="team-list-meta">
           <span className={"team-badge " + (row.conflict || row.unresolved ? "team-badge-warning" : "")}>
@@ -437,7 +493,8 @@ function RecordList({ rows, selected, onOpen, history = false }: {
           <ChevronRight aria-hidden="true" />
         </span>
       </button>
-    </li>)}
+      </li>;
+    })}
   </ul>;
 }
 
@@ -463,8 +520,8 @@ function asDraft(record: TeamRecord) {
     supersedes: record.supersedes?.trim() || null, alternatives: clean(record.alternatives) } : { ...record, ...common };
 }
 
-function RecordEditor({ editor, write, busy, onEdit, onSave, onCancel, onOpen }: {
-  editor: EditorState; write: WriteAction | null; busy: boolean;
+function RecordEditor({ editor, write, busy, personal, onEdit, onSave, onCancel, onOpen }: {
+  editor: EditorState; write: WriteAction | null; busy: boolean; personal: boolean;
   onEdit: (record: TeamRecord) => void; onSave: () => void; onCancel: () => void; onOpen: (key: string) => void;
 }) {
   const focus = useRef<HTMLInputElement>(null);
@@ -472,7 +529,8 @@ function RecordEditor({ editor, write, busy, onEdit, onSave, onCancel, onOpen }:
   const record = editor.record;
   const decision = record.kind === "decision" ? record : null;
   const lists = ["open_work", "verification", "references"] as const;
-  const labels = { open_work: "Open follow-ups", verification: "Reported checks", references: "Shared references (one exact key per line)" };
+  const labels = { open_work: "Open follow-ups", verification: "Reported checks",
+    references: personal ? "Notebook references (one exact key per line)" : "Shared references (one exact key per line)" };
   const draft = asDraft(record);
   const bytes = (value: string) => new TextEncoder().encode(value).length;
   const hasInvalidKeys = draft.references.some(key => !sharedKey.test(key)) ||
@@ -516,7 +574,7 @@ function RecordEditor({ editor, write, busy, onEdit, onSave, onCancel, onOpen }:
         <details className="team-text-block" open={decision.alternatives.length > 0 || !!decision.supersedes || undefined}>
           <summary>Decision alternatives and predecessor</summary>
           <label>Alternatives (one per line)<textarea rows={2} value={decision.alternatives.join("\n")} onChange={e => onEdit({ ...decision, alternatives: e.currentTarget.value.split("\n") })} /></label>
-          <label>Replaces an existing decision (exact shared key)
+          <label>Replaces an existing decision ({personal ? "exact notebook version key" : "exact shared key"})
             <input spellCheck={false} autoComplete="off" value={decision.supersedes ?? ""} onChange={e => onEdit({ ...decision, supersedes: e.currentTarget.value || null })} />
           </label>
         </details>
@@ -529,8 +587,10 @@ function RecordEditor({ editor, write, busy, onEdit, onSave, onCancel, onOpen }:
         </label>)}
       </details>
     </fieldset>
-    {hasInvalidKeys && <p className="team-muted">Use exact shared: keys, not links, paths, or private citations.</p>}
-    {tooLarge && <p className="team-muted">Shorten the record or move longer material into an explicitly shared evidence copy.</p>}
+    {hasInvalidKeys && <p className="team-muted">{personal ?
+      "Use version keys from this notebook, not links or paths." : "Use exact shared: keys, not links, paths, or private citations."}</p>}
+    {tooLarge && <p className="team-muted">{personal ? "Shorten the record before saving." :
+      "Shorten the record or move longer material into an explicitly shared evidence copy."}</p>}
     <div className="team-actions">
       <button type="submit" className="team-button team-primary" disabled={busy || !(write || valid)}>
         {busy ? "Saving…" : write ? "Retry same save" : editor.branch ? "Save reconciliation" : "Save record"}
@@ -553,7 +613,7 @@ function SharedCitation({ value }: { value: string }) {
       setMessage("Select the key above to copy it manually.");
     }
   }
-  return <details className="team-text-block">
+  return <details className="team-text-block team-citation">
     <summary>Exact version key</summary>
     <Key value={value} />
     <div className="team-actions team-copy">
@@ -565,8 +625,9 @@ function SharedCitation({ value }: { value: string }) {
   </details>;
 }
 
-function Detail({ entry, effective, historical, unresolved, onOpen }: {
-  entry: Entry; effective?: RecordStatus | null; historical: boolean; unresolved?: boolean; onOpen: (key: string) => void;
+function Detail({ entry, effective, historical, unresolved, personal, actions, onOpen }: {
+  entry: Entry; effective?: RecordStatus | null; historical: boolean; unresolved?: boolean; personal: boolean;
+  actions: ReactNode; onOpen: (key: string) => void;
 }) {
   const c = entry.content;
   const title = c.kind === "evidence" ? c.packet.title : c.title;
@@ -574,22 +635,24 @@ function Detail({ entry, effective, historical, unresolved, onOpen }: {
     ...(entry.base ? [{ key: entry.base, label: "Base version" }] : []),
     ...(entry.resolves ? [{ key: entry.resolves, label: "Reconciled branch" }] : []),
     ...(c.kind === "decision" && c.supersedes ? [{ key: c.supersedes, label: "Predecessor decision" }] : []),
-    ...(c.kind !== "evidence" ? c.references.map((key, index) => ({ key, label: `Shared reference ${index + 1}` })) : []),
+    ...(c.kind !== "evidence" ? c.references.map((key, index) => ({ key, label: `${personal ? "Notebook" : "Shared"} reference ${index + 1}` })) : []),
   ].filter(link => sharedKey.test(link.key) && link.key !== entry.key);
   return <article className="team-detail-record">
-    <div className="team-detail-meta">
-      <span className="team-badge">{kindText[c.kind]}</span>
-      {c.kind === "decision" && <span className="team-badge">Saved status: {c.status}</span>}
-      {c.kind === "decision" && effective && effective !== c.status &&
-        <span className="team-badge">Effective at last check: {effective}</span>}
-      {historical && !entry.conflict && <span className="team-badge team-badge-warning">Historical version</span>}
-      {entry.conflict && <span className="team-badge team-badge-warning">
-        {unresolved === false ? "Resolved conflict" : "Conflict copy"} · not current
-      </span>}
-    </div>
-    <h3 tabIndex={-1} data-team-detail-heading>{title}</h3>
-    <p className="team-muted">{entry.author.member} · {entry.author.kind} · {entry.author.device} · {nowText(entry.created_at_ms)}</p>
-    <SharedCitation key={entry.key} value={entry.key} />
+    <header className="team-record-heading">
+      <h3 tabIndex={-1} data-team-detail-heading>{title}</h3>
+      <p className="team-muted">{entry.author.member} · {entry.author.kind} · {entry.author.device} · {nowText(entry.created_at_ms)}</p>
+      <div className="team-detail-meta">
+        <span className="team-badge">{kindText[c.kind]}</span>
+        {c.kind === "decision" && <span className="team-badge">Saved status: {c.status}</span>}
+        {c.kind === "decision" && effective && effective !== c.status &&
+          <span className="team-badge">Effective at last check: {effective}</span>}
+        {historical && !entry.conflict && <span className="team-badge team-badge-warning">Historical version</span>}
+        {entry.conflict && <span className="team-badge team-badge-warning">
+          {unresolved === false ? "Resolved conflict" : "Conflict copy"} · not current
+        </span>}
+      </div>
+    </header>
+    {actions}
     {c.kind === "evidence" ? <>
       <p className="team-muted">Contributor-supplied copy. The server records who shared it, not whether its source or claims are authentic. Source label: {c.packet.source}</p>
       <Key value={c.packet.key} />
@@ -602,13 +665,14 @@ function Detail({ entry, effective, historical, unresolved, onOpen }: {
       <TextList title="Reported checks (not measured results)" items={c.verification} />
     </>}
     {linked.length > 0 && <section className="team-link-block">
-      <h4>Shared sources</h4>
+      <h4>{personal ? "References in this notebook" : "Shared sources"}</h4>
       <ul>{linked.map((link, index) => <li key={index}>
         <button type="button" className="team-button" onClick={() => onOpen(link.key)}>
           <Link2 aria-hidden="true" /><span>{link.label}</span><Key value={link.key} />
         </button>
       </li>)}</ul>
     </section>}
+    <SharedCitation key={entry.key} value={entry.key} />
   </article>;
 }
 
@@ -659,8 +723,9 @@ function nextPage(page: Extract<TeamReply, { action: "list" | "history" }>): Pag
   return page.next_offset === null ? null : { offset: page.next_offset, snapshot: page.snapshot };
 }
 
-function Ledger({ api, grant, onAccessError, onDirty }: {
+function Ledger({ api, grant, onAccessError, onDirty, personal, reviewCopy }: {
   api: TeamClient; grant: Grant; onAccessError: () => void; onDirty: (dirty: boolean) => void;
+  personal: boolean; reviewCopy?: BoundNotebook["reviewCopy"];
 }) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState({ value: "", revision: 0 });
@@ -675,6 +740,7 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [share, setShare] = useState<{ preview: EvidencePreview | null } | null>(null);
+  const [copy, setCopy] = useState<TeamRecord | null>(null);
   const [write, setWrite] = useState<WriteAction | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -687,8 +753,8 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
   const searchInput = useRef<HTMLInputElement>(null);
   const apiRef = useRef(api);
   apiRef.current = api;
-  const dirty = Boolean(editor?.changed || write);
-  const focused = Boolean(selected || editor || share || busy);
+  const dirty = Boolean(editor?.changed || write || copy);
+  const focused = Boolean(selected || editor || share || copy || busy);
   const canEdit = grant.role === "editor";
 
   const call = useCallback(async (action: TeamAction): Promise<TeamReply> => {
@@ -758,7 +824,7 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
   function allowChange() {
     if (busy) return false;
     if (write) return window.confirm("The last response did not confirm the save. Discard this retry and leave the draft?");
-    return !editor?.changed || window.confirm("Discard your unsaved edits?");
+    return !editor?.changed && !copy || window.confirm("Discard your unsaved edits?");
   }
 
   function changeView(next: () => void) {
@@ -766,6 +832,7 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
     viewTurn.current++;
     setEditor(null);
     setShare(null);
+    setCopy(null);
     setWrite(null);
     setStatus("");
     setError("");
@@ -808,9 +875,15 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
       if (turn !== viewTurn.current) return;
       const title = details.current?.querySelector<HTMLElement>("[data-team-detail-heading]");
       title?.focus({ preventScroll: true });
-      // Keep Back and the title visible without scrolling a reading pane
-      // merely because an exact version became active.
-      details.current?.closest(".team-detail")?.scrollIntoView({ block: "nearest" });
+      // Respect each pane's scroll boundary as well as the window. Opening
+      // long records should always reveal their title, not a prior scroll position.
+      const bounds = title?.getBoundingClientRect();
+      const pane = details.current?.closest<HTMLElement>(".team-detail");
+      const paneBounds = pane?.getBoundingClientRect();
+      if (bounds && paneBounds && (bounds.top < Math.max(0, paneBounds.top) || bounds.bottom > Math.min(window.innerHeight, paneBounds.bottom))) {
+        pane?.scrollTo(0, 0);
+        title?.scrollIntoView({ block: "nearest" });
+      }
     });
   }
 
@@ -847,7 +920,8 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
       if (result.action === "read") setStatus("This server only returned the saved version. Check its history for later changes.");
     }).catch(issue => {
       if (alive.current && turn === viewTurn.current && !(issue instanceof TeamAccessError)) {
-        setError(issue instanceof TeamRejectedError ? "That citation is not available in this shared project." : showError(issue));
+        setError(issue instanceof TeamRejectedError ? (personal ? "That citation is not available in this notebook." :
+          "That citation is not available in this shared project.") : showError(issue));
       }
     }).finally(() => {
       if (alive.current && turn === viewTurn.current) setBusy(false);
@@ -860,7 +934,7 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
     refresh(value);
     // Refresh the open version too: a newer acceptance can retire a saved
     // approval without modifying that edition's key. Never replace a draft.
-    if (selected && !editor && !share && !busy) open(selected.key);
+    if (selected && !editor && !share && !copy && !busy) open(selected.key);
   }
 
   function submitSearch(event: FormEvent) {
@@ -871,7 +945,8 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
       if (open(value)) setQuery(search.value);
     } else if (/^(shared|event|record|git|section|original):/i.test(value)) {
       // Never send a personal source key as a free-text search.
-      setError("Use a shared: citation from this project, or search for words.");
+      setError(personal ? "Use a version key from this notebook, or search for words." :
+        "Use a shared: citation from this project, or search for words.");
     } else {
       refreshView(value);
     }
@@ -1007,43 +1082,54 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
   const effective = checked && checked.current.key === selected?.key ?
     checked.current.status : rows.find(row => row.key === selected?.key)?.status;
   const mobile = focused ? "detail" : "list";
+  const recordScope = personal ? "private" : "shared";
   return <>
     {error && <Notice error>{error}</Notice>}
     {status && <Notice>{status}</Notice>}
     <div className="team-columns" data-team-view={mobile}>
-      <section className="team-index" aria-label="Project records">
+      <section className="team-index" aria-label={personal ? "Private records" : "Project records"}>
+        <div className="team-index-tools">
+        <div className="team-index-heading">
+          <h2>Records</h2>
+          <button className="team-button team-quiet team-refresh" type="button" disabled={busy || listBusy || !!copy}
+            onClick={() => refreshView()} aria-label="Refresh" title="Refresh records"><RefreshCw aria-hidden="true" /></button>
+        </div>
         <form className="team-search" onSubmit={submitSearch}>
-          <label className="team-sr-only" htmlFor={`team-search-${grant.grant_id}`}>Find shared records or open an exact shared: citation</label>
-          <input ref={searchInput} id={`team-search-${grant.grant_id}`} type="search" placeholder="Search or paste shared: key" autoComplete="off" spellCheck={false} maxLength={512} value={query} onChange={e => setQuery(e.currentTarget.value)} />
-          <button type="submit" className="team-button" disabled={busy} aria-label="Find shared records"><Search aria-hidden="true" /></button>
+          <label className="team-sr-only" htmlFor={`team-search-${grant.grant_id}`}>Find {recordScope} records or open an exact version key</label>
+          <input ref={searchInput} id={`team-search-${grant.grant_id}`} type="search" placeholder={personal ? "Search private records" : "Search or paste shared: key"} autoComplete="off" spellCheck={false} maxLength={512} value={query} onChange={e => setQuery(e.currentTarget.value)} />
+          <button type="submit" className="team-button" disabled={busy || !!copy} aria-label={`Find ${recordScope} records`}><Search aria-hidden="true" /></button>
         </form>
-        {canEdit && <div className="team-actions team-create">
-          <button type="button" className="team-button" onClick={() => newRecord("decision")} disabled={busy}><Plus aria-hidden="true" /> Decision</button>
+        {canEdit && !copy && <div className="team-actions team-create">
+          <button type="button" className="team-button team-primary" onClick={() => newRecord("decision")} disabled={busy}><Plus aria-hidden="true" /> Decision</button>
           <button type="button" className="team-button" onClick={() => newRecord("iteration")} disabled={busy}><Plus aria-hidden="true" /> Iteration</button>
           {api.prepareEvidence && <button type="button" className="team-button" disabled={busy}
             onClick={() => changeView(() => setShare({ preview: null }))}><Link2 aria-hidden="true" /> Share evidence</button>}
         </div>}
-        {listBusy && <p className="team-muted" role="status">Loading shared records…</p>}
-        {!listBusy && rows.length === 0 && <p className="team-empty">No shared records match this search.</p>}
-        {rows.length > 0 && <RecordList rows={rows} onOpen={open} selected={selected?.key} />}
-        <div className="team-actions team-list-actions">
-          {nextList !== null && <button className="team-button" type="button" disabled={listBusy} onClick={() => void loadMoreList()}>Load more</button>}
-          <button className="team-button team-quiet" type="button" disabled={busy || listBusy} onClick={() => refreshView()}>Refresh</button>
         </div>
+        {listBusy && <p className="team-muted" role="status">Loading {recordScope} records…</p>}
+        {!listBusy && rows.length === 0 && <p className="team-empty">{search.value
+          ? `No ${recordScope} records match this search.`
+          : canEdit ? "No records yet. Start with a decision or iteration." : "No records have been shared here yet."}</p>}
+        {rows.length > 0 && <div inert={!!copy}><RecordList rows={rows} onOpen={open} selected={selected?.key} /></div>}
+        {nextList !== null && <div className="team-actions team-list-actions">
+          <button className="team-button" type="button" disabled={listBusy} onClick={() => void loadMoreList()}>Load more</button>
+        </div>}
       </section>
-      <section className="team-detail" aria-label={title ?? "Shared record detail"}>
-        {focused && <button type="button" className="team-button team-back team-quiet" onClick={() => {
+      <section className="team-detail" aria-label={title ?? (personal ? "Private record detail" : "Shared record detail")}>
+        {focused && !copy && <button type="button" className="team-button team-back team-quiet" onClick={() => {
           if (changeView(() => { setSelected(null); setHistory([]); setShowHistory(false); })) requestAnimationFrame(() => searchInput.current?.focus());
         }} disabled={busy}><ArrowLeft aria-hidden="true" /> Back to records</button>}
         <div className="team-detail-content" ref={details} aria-busy={busy}>
-          {share ? <EvidenceShare packet={share.preview} pending={!!write} busy={busy} onPrepare={key => void prepare(key)}
+          {copy && reviewCopy ? reviewCopy(copy, () => {
+            setCopy(null);
+            requestAnimationFrame(() => details.current?.querySelector<HTMLButtonElement>("[data-review-copy]")?.focus());
+          }) : share ? <EvidenceShare packet={share.preview} pending={!!write} busy={busy} onPrepare={key => void prepare(key)}
             onConfirm={confirmShare} onCancel={() => changeView(() => {})} /> :
-            editor ? <RecordEditor editor={editor} busy={busy} write={write} onOpen={open}
+            editor ? <RecordEditor editor={editor} busy={busy} write={write} personal={personal} onOpen={open}
               onEdit={record => setEditor({ ...editor, record, changed: true })} onSave={save} onCancel={() => changeView(() => {})} /> :
               selected ? <>
-                <Detail entry={selected} effective={effective} historical={!!latest && selected.key !== latest.key}
-                  unresolved={unresolved} onOpen={open} />
-                <div className="team-actions team-version-actions">
+                <Detail entry={selected} effective={effective} historical={!!latest && selected.key !== latest.key} personal={personal}
+                  unresolved={unresolved} onOpen={open} actions={<div className="team-actions team-version-actions">
                   {canEdit && selected.content.kind !== "evidence" && selected.key === latest?.key &&
                     <button className="team-button team-primary" type="button" disabled={busy} onClick={() => {
                       const record = copyRecord(selected);
@@ -1053,12 +1139,26 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
                     onClick={() => void reconcile()}><GitBranch aria-hidden="true" /> Reconcile conflict</button>}
                   {latest && selected.key !== latest.key && <button className="team-button" type="button" disabled={busy}
                     onClick={() => open(latest.key)}>Open current version</button>}
-                  <button className="team-button" type="button" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+                  {reviewCopy && selected.content.kind !== "evidence" &&
+                    <button className="team-button" type="button" data-review-copy disabled={busy}
+                      onClick={() => {
+                        const record = copyRecord(selected);
+                        if (record) changeView(() => setCopy(record));
+                      }}><Share2 aria-hidden="true" /> Review &amp; share a copy</button>}
+                  <button className="team-button team-quiet" type="button" aria-expanded={showHistory} onClick={() => {
+                    if (showHistory) { setShowHistory(false); return; }
+                    setShowHistory(true);
+                    requestAnimationFrame(() => {
+                      const list = details.current?.querySelector<HTMLElement>("[data-team-history-heading]");
+                      list?.focus({ preventScroll: true });
+                      list?.scrollIntoView({ block: "nearest" });
+                    });
+                  }}>
                     <GitBranch aria-hidden="true" /> {showHistory ? "Hide version history" : "Show version history"}
                   </button>
-                </div>
+                </div>} />
                 {showHistory && <section className="team-history" aria-label="Version history">
-                  <h4>Version history</h4>
+                  <h4 tabIndex={-1} data-team-history-heading>Version history</h4>
                   <p className="team-muted">Statuses here reflect what the contributor saved at that version, not which decisions are in effect now.</p>
                   {historyBusy && <p className="team-muted" role="status">Loading versions…</p>}
                   <RecordList rows={history} selected={selected.key} onOpen={open} history />
@@ -1071,7 +1171,7 @@ function Ledger({ api, grant, onAccessError, onDirty }: {
                 </section>}
               </> : <div className="team-placeholder">
                 <BookOpenText aria-hidden="true" />
-                <h3>{busy ? "Opening version…" : "Open a shared record"}</h3>
+                <h3>{busy ? "Opening version…" : personal ? "Open a private record" : "Open a shared record"}</h3>
                 <p>Inspect a decision, follow a citation, or read the original version behind a correction.</p>
               </div>}
         </div>

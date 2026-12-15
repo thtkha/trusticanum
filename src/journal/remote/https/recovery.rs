@@ -253,6 +253,13 @@ impl Journal {
             .context("Connect to your HTTPS workspace first")
     }
 
+    /// Resolve the browser destination from the locally pinned HTTPS pairing.
+    /// No device token, CA bytes or URL components other than the origin leave
+    /// the device store.
+    pub fn connected_https_origin(&self, server: &str) -> Result<String> {
+        Ok(self.recovery_binding(server, false)?.origin)
+    }
+
     /// One SQLite statement selects policy, auth and the bound origin from
     /// the same connection row. Never combine a current URL with a former
     /// credential, or silently reuse a stable server ID at a different URL.

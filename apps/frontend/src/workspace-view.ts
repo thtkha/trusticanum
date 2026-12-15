@@ -19,7 +19,7 @@ export function useWorkspaceView() {
   const [active, setActive] = useState<Slot>("primary");
   const [unfiledOpen, setUnfiledOpen] = useState(true);
   const [split, setSplit] = useState(50);
-  const [detailsOpen, setDetailsOpen] = useState(() => window.innerWidth > 760);
+  const [detailsOpen, setDetailsOpen] = useState(() => window.innerWidth > 1030);
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState("");
   const [matches, setMatches] = useState<Passage[]>();

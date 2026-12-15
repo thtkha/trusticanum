@@ -1,0 +1,24 @@
+# Optional account API. Combine with compose.web.yaml for the web console.
+# Mount only the operator's identity directory, not the checkout or a user home.
+services:
+  server:
+    environment:
+      TRUSTICANUM_WEB_ORIGIN: "${TRUSTICANUM_WEB_ORIGIN:-https://127.0.0.1:${TRUSTICANUM_PORT:-18443}}"
+      TRUSTICANUM_OIDC_ISSUER: "${TRUSTICANUM_OIDC_ISSUER:?Set the issuer URL from discovery}"
+      TRUSTICANUM_OIDC_CLIENT_ID: "${TRUSTICANUM_OIDC_CLIENT_ID:?Set the registered client ID}"
+      TRUSTICANUM_OIDC_NAME: "${TRUSTICANUM_OIDC_NAME:-Single sign-on}"
+      TRUSTICANUM_OIDC_PUBLIC_CLIENT: "${TRUSTICANUM_OIDC_PUBLIC_CLIENT:-false}"
+      TRUSTICANUM_OIDC_SECRET_POST: "${TRUSTICANUM_OIDC_SECRET_POST:-false}"
+      TRUSTICANUM_OIDC_SCOPES: "${TRUSTICANUM_OIDC_SCOPES:-}"
+      TRUSTICANUM_OIDC_GROUPS_CLAIM: "${TRUSTICANUM_OIDC_GROUPS_CLAIM:-}"
+      TRUSTICANUM_OIDC_ALLOWED_GROUP: "${TRUSTICANUM_OIDC_ALLOWED_GROUP:-}"
+      TRUSTICANUM_OIDC_ALLOW_SIGNUP: "${TRUSTICANUM_OIDC_ALLOW_SIGNUP:-false}"
+      TRUSTICANUM_OIDC_BOOTSTRAP_SUBJECT: "${TRUSTICANUM_OIDC_BOOTSTRAP_SUBJECT:-}"
+      TRUSTICANUM_OIDC_ADMIN_API: "${TRUSTICANUM_OIDC_ADMIN_API:-false}"
+    volumes:
+      - type: bind
+        source: "${TRUSTICANUM_IDENTITY_DIR:?Set the absolute path of the dedicated identity directory}"
+        target: /run/trusticanum-identity
+        read_only: true
+        bind:
+          create_host_path: false

@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 pub use browse::CacheReport;
 pub(super) use client::Https;
 pub use client::{canonical_origin, configured_ca};
-pub use listener::{serve, serve_configured, serve_with};
+pub use listener::{AccountConfig, serve, serve_configured, serve_with, serve_with_accounts};
 pub use pairing::{Pairing, PairingCode};
 pub use recovery::{Overview, Protection, Snapshot};
 pub use team_device::{Destination, TeamClient, TeamDenied, TeamRejected, preview_team};

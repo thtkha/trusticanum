@@ -22,7 +22,7 @@ export function SidebarSections({ library, sections }: { library: string; sectio
   const weights = layout.key === key ? layout.weights : readWeights(key);
   const elements = useRef(new Map<SectionId, HTMLElement>());
   const visible = sections.filter(section => section.visible);
-  const rows = visible.map(section => `minmax(37px, ${weights[section.id]}fr)`).join(" 1px ");
+  const rows = visible.map(section => `minmax(42px, ${weights[section.id]}fr)`).join(" 1px ");
 
   useEffect(() => {
     if (!library || layout.key !== key) return;

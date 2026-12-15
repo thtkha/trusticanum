@@ -2,6 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { sameGrant, TeamAccessError, TeamRejectedError, validGrant } from "./team-client";
 import type { EvidencePreview, Grant, Offer, TeamClient, TeamReply } from "./team-client";
 
+type BrowserWorkspace = { origin: string; workspace: string; grant_id: string };
+
+// None of these commands returns or uses an invitation code or device token.
+export const desktopTeamBrowser = {
+  known: () => invoke<BrowserWorkspace | null>("team_browser_workspace"),
+  review: (origin: string) => invoke<string>("team_review_browser_origin", { origin }),
+  open: (origin: string, grantId?: string) => invoke<void>("team_open_in_browser", { origin, grantId }),
+};
+
 async function native<T>(command: string, args?: Record<string, unknown>, invite = false): Promise<T> {
   try {
     return await invoke<T>(command, args);

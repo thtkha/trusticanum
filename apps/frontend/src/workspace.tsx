@@ -1,10 +1,14 @@
 import {
-  BookOpen, ChevronDown, ChevronRight, Cloud, Columns2, FilePlus2, FileText, Folder, FolderOpen, FolderKanban, History, Layers3,
-  Link2, PanelRight, Plus, RefreshCw, RotateCcw, Search, SearchCode, Settings, Tag, Trash2, UsersRound, X,
+  ArchiveRestore, BookOpen, ChevronDown, ChevronRight, Cloud, Columns2, FilePlus2, FileText, Folder, FolderOpen, FolderKanban, History, Layers3,
+  HardDrive, Link2, PanelLeft, PanelRight, PanelTop, Plus, RefreshCw, RotateCcw, Search, SearchCode, Settings, Tag, Trash2, UsersRound, X,
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { AnnotationPanel, DrawingPanel, PdfNoteDialog } from "./annotation-panel";
 import { AppearanceControl } from "./appearance";
+import { BrandMark } from "./brand";
+import { ReadingType } from "./reading-type";
+import { ProjectConsole } from "./project-console";
+import { WorkspaceHelp } from "./workspace-help";
 import {
   client, explain, type CitationTarget, type Document, type FileDropEvent, type ImportBatch, type Passage, type PdfBacklink, type PdfDrawing,
   type PdfDrawingInput, type PdfEraseInput, type PdfHighlight, type PdfSelection, type Project, type Version,
@@ -289,19 +293,27 @@ export function Workspace() {
   const [dropImport, setDropImport] = useState<{ path: string; count: number }>();
   const [importNotice, setImportNotice] = useState("");
   const [error, setError] = useState("");
-  const [menu, setMenu] = useState(false);
-  const [historyView, setHistoryView] = useState<{ kind: "timeline" | "settings" | "codex" | "review"; scope?: HistoryScope; origin?: HTMLElement }>();
-  const [recall, setRecall] = useState<{ query: string; online?: boolean }>();
+  const [menu, setMenu] = useState<MenuAnchor>();
+  const closeAddMenu = useCallback(() => setMenu(undefined), []);
+  const [navHidden, setNavHidden] = useState(false);
+  const localSearch = useRef<HTMLInputElement>(null);
+  const [outlineTarget, setOutlineTarget] = useState<HTMLDivElement | null>(null);
+  const [detailsDrawer, setDetailsDrawer] = useState(false);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
+  const detailsPanel = useRef<HTMLElement>(null);
+  const [historyView, setHistoryView] = useState<{ kind: "timeline" | "settings" | "codex" | "review" | "recovery"; scope?: HistoryScope; origin?: HTMLElement }>();
+  const [recall, setRecall] = useState<{ query: string; online?: boolean; localTimeline?: { key?: string } }>();
   const [pairedWorkspace, setPairedWorkspace] = useState<PairedWorkspace | null>();
-  const [shared, setShared] = useState(false);
+  const [shared, setShared] = useState<"sign-in" | "project">();
   const sharedLauncher = useRef<HTMLButtonElement>(null);
+  const sharedOrigin = useRef<HTMLButtonElement>(null);
   const historyLauncher = useRef<HTMLButtonElement>(null);
   const settingsLauncher = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<DialogKind>();
   const [removal, setRemoval] = useState<Removal>();
   const [documentMenu, setDocumentMenu] = useState<{ document: Document; anchor: MenuAnchor }>();
   const closeDocumentMenu = useCallback(() => setDocumentMenu(undefined), []);
-  const [backlinks, setBacklinks] = useState<PdfBacklink[]>([]);
+  const [backlinkResult, setBacklinkResult] = useState<{ key: string; links?: PdfBacklink[]; error?: string }>();
   const [highlightNote, setHighlightNote] = useState<PdfHighlight>();
   const [pageNote, setPageNote] = useState<{ documentId: string; versionId: string; input: PdfDrawingInput }>();
   const [annotationRevision, setAnnotationRevision] = useState(0);
@@ -329,12 +341,12 @@ export function Workspace() {
   const activeVersion = activeFile.versionId;
   const selectedVersion = activeFile.version;
   const versions = activeFile.versions ?? [];
-  const stackedPanes = viewportWidth <= 760;
-  const navMin = viewportWidth <= 760 ? 124 : 192;
+  const narrow = viewportWidth <= 1030;
+  const navMin = viewportWidth <= 760 ? 160 : 192;
   const navMax = Math.max(navMin, Math.min(460, Math.floor(viewportWidth * .42)));
-  const detailsMax = Math.max(148, Math.min(380, Math.floor(viewportWidth * .23)));
-  const navWidth = clamp(panelWidths.navWidth ?? Math.min(viewportWidth * .26, 298), navMin, navMax);
-  const detailsWidth = clamp(panelWidths.detailsWidth ?? Math.min(viewportWidth * .16, 218), 148, detailsMax);
+  const detailsMax = Math.max(148, Math.min(380, Math.floor(viewportWidth * .25)));
+  const navWidth = clamp(panelWidths.navWidth ?? Math.min(viewportWidth * .205, 236), navMin, navMax);
+  const detailsWidth = clamp(panelWidths.detailsWidth ?? Math.min(viewportWidth * .19, 246), 148, detailsMax);
   const panelStyles = {
     "--nav-width": `${navWidth}px`,
     "--details-width": `${detailsWidth}px`,
@@ -346,11 +358,51 @@ export function Workspace() {
   const projectDirectory = workingFolders.find(folder => folder === preferredProjectFolder) ?? workingFolders[0];
   const selectedProjectFile = projectFileTabs.find(file => projectFileKey(file) === activeProjectFilePath);
   const activeProjectFile = inProjects ? selectedProjectFile : undefined;
-  const showDocumentDetails = detailsOpen && !showProjects && !activeProjectFile;
+  // A restored wide layout must not open a drawer over the document on smaller screens.
+  const showDocumentDetails = (narrow ? detailsDrawer : detailsOpen) && !showProjects && !activeProjectFile && Boolean(activeDoc && activeVersion);
+  function closeDetails() {
+    if (narrow) setDetailsDrawer(false);
+    else setDetailsOpen(false);
+    detailsToggle.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => { setDetailsDrawer(false); }, [activeId, inProjects, narrow, showProjects, activeProjectFile]);
+  useEffect(() => {
+    if (!detailsDrawer || !narrow || !showDocumentDetails) return;
+    const inside = (event: Event) => event.target instanceof Node && (
+      detailsPanel.current?.contains(event.target) || detailsToggle.current?.contains(event.target)
+    );
+    function dismiss(event: Event) {
+      if (!inside(event) && !document.querySelector("dialog[open]")) setDetailsDrawer(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        setDetailsDrawer(false);
+        detailsToggle.current?.focus({ preventScroll: true });
+      }
+    }
+    detailsPanel.current?.querySelector("button")?.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    window.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [detailsDrawer, narrow, showDocumentDetails]);
+  const returnLabel = showProjects ? activeProject?.title ?? "Projects"
+    : activeProjectFile?.name ?? activeDoc?.title ?? (inProjects ? "Projects" : "Documents");
+  const stackedPanes = viewportWidth - (navHidden ? 0 : navWidth)
+    - (showDocumentDetails && !narrow ? detailsWidth : 0) < 720;
+  function selectArea(projects: boolean) {
+    setNavHidden(false);
+    setInProjects(projects);
+  }
   const projectScopeDocuments = projectFiles?.projectId === selectedProjectId && projectFiles?.directory === folderKey
     ? projectFiles.items : [];
   const scopeDocuments = projectId ? projectScopeDocuments : documents;
-  const openEvidence = useEffectEvent(() => { setMenu(false); setRecall({ query }); });
+  const openEvidence = useEffectEvent(() => { setMenu(undefined); setRecall({ query }); });
   const checkPairing = !inProjects && Boolean(path) && !documents.length && !historyView;
   useEffect(() => {
     if (!checkPairing) return;
@@ -368,6 +420,13 @@ export function Workspace() {
   }, [checkPairing]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      if (event.key === "/" && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
+        !event.isComposing && !event.defaultPrevented && !document.querySelector("dialog[open], [role='menu']") &&
+        !document.activeElement?.closest("input,textarea,select,[contenteditable]") && !localSearch.current?.disabled) {
+        event.preventDefault();
+        localSearch.current?.focus();
+        return;
+      }
       if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k"
         || event.isComposing || event.defaultPrevented || document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -462,7 +521,7 @@ export function Workspace() {
       navWidth: Math.max(restored?.navWidth ?? 0, restored?.documentsWidth ?? 0) || undefined,
       detailsWidth: restored?.detailsWidth,
     });
-    documentsView.setDetailsOpen(restored?.detailsOpen ?? (window.innerWidth > 760));
+    documentsView.setDetailsOpen(restored?.detailsOpen ?? (window.innerWidth > 1030));
     setAppearance(restored?.theme);
   }
 
@@ -515,15 +574,17 @@ export function Workspace() {
   }
 
   const activePdf = activeFile.pdf || activeFile.retainedPdf;
+  const backlinkKey = activeId && activePdf && showDocumentDetails ? JSON.stringify([path, activeId]) : undefined;
+  const currentBacklinks = backlinkResult?.key === backlinkKey ? backlinkResult : undefined;
   useEffect(() => {
+    setBacklinkResult(undefined);
+    if (!activeId || !backlinkKey) return;
     let current = true;
-    setBacklinks([]);
-    if (activeId && activePdf && detailsOpen) {
-      client.pdfBacklinks(activeId).then(items => { if (current) setBacklinks(items); })
-        .catch(error => { if (current) setError(explain(error)); });
-    }
+    client.pdfBacklinks(activeId)
+      .then(links => { if (current) setBacklinkResult({ key: backlinkKey, links }); })
+      .catch(error => { if (current) setBacklinkResult({ key: backlinkKey, error: explain(error) }); });
     return () => { current = false; };
-  }, [path, activeId, activePdf, documents, detailsOpen]);
+  }, [activeId, backlinkKey, documents]);
 
   function openDocument(doc: Document, target?: Omit<Pane, "id">, global = false) {
     if (!documents.some(item => item.id === doc.id)) setDocuments(items => items.some(item => item.id === doc.id)
@@ -725,7 +786,7 @@ export function Workspace() {
   }
 
   async function registerFiles(project = inProjects ? activeProject : undefined, open = true) {
-    setMenu(false);
+    setMenu(undefined);
     await run("Registering files…", async () => {
       const result = await client.registerFiles(project?.id);
       finishRegistration(result);
@@ -890,7 +951,7 @@ export function Workspace() {
   }
 
   function showPathRegistration() {
-    setMenu(false);
+    setMenu(undefined);
     setError("");
     setDialog("paths");
   }
@@ -898,6 +959,7 @@ export function Workspace() {
   function submitSearch(event: FormEvent) {
     event.preventDefault();
     const value = query.trim();
+    if (value) setNavHidden(false);
     if (inProjects && !projectId && value) {
       documentsView.setQuery(query);
       setInProjects(false);
@@ -1067,11 +1129,11 @@ export function Workspace() {
 
     return <article className={`document-pane ${active === slot ? "active-pane" : ""}`}
       onFocus={() => setActive(slot)} onPointerDown={() => setActive(slot)} aria-label={doc.title}>
-      <div className="document-heading">
+      {!(attachment && doc.kind === "markdown" && !file.pdf) && <div className="document-heading">
         <span className="doc-type">{kindLabel(doc)}</span>
-        <h1>{doc.title}</h1>
+        <h1 title={doc.title}>{doc.title}</h1>
         {doc.research?.authors.length ? <p>{doc.research.authors.join(", ")}</p> : null}
-      </div>
+      </div>}
       {file.pdf ?
         <PdfReader key={viewKey} documentId={doc.id} versionId={versionId} requestedPage={pane.page} active={visible && active === slot}
           view={pane.reader} onViewChange={reader => setPane(current => current?.id === doc.id && current.reader !== reader
@@ -1102,6 +1164,7 @@ export function Workspace() {
           onCite={note ? page => citePage(doc, versionId, page, note) : undefined} citeDisabled={!!working} />
         : attachment && doc.kind === "markdown" ?
           <NoteEditor key={JSON.stringify([path, doc.id, pane.line, sourceReloads[doc.id]])} doc={doc} versionId={versionId} line={pane.line} draft={drafts[doc.id]} saving={!!working}
+            outlineTarget={visible && active === slot ? outlineTarget : null}
             view={pane.markdownView} onViewChange={markdownView => setPane(current => current?.id === doc.id
               && current.markdownView !== markdownView ? { ...current, markdownView } : current)}
             onDraft={value => changeDraft(doc.id, value)} onSave={content => saveNote(doc, versionId, content, slot, origin)}
@@ -1124,7 +1187,7 @@ export function Workspace() {
     const paired = origin === documentsView && !scopedDocuments.length ? pairedWorkspace : null;
     const checking = paired === undefined;
     return <div className="reading-workspace" hidden={!visible}>
-      {primary ? <div className={`panes ${beside ? "has-split" : ""}`}
+      {primary ? <div className={`panes ${beside ? "has-split" : ""}`} data-stacked={stackedPanes}
         style={beside ? { "--primary-span": `${split}fr`, "--secondary-span": `${100 - split}fr` } as CSSProperties : undefined}>
         {renderPane(origin, reading, "primary", visible)}
         {beside && <><div className="splitter" role="separator" aria-label="Resize document panes"
@@ -1151,85 +1214,114 @@ export function Workspace() {
             if (length) setSplit(clamp(offset / length * 100, 30, 70));
           }} />{renderPane(origin, reading, "beside", visible)}</>}
       </div> : <div className="workspace-empty">
-        <div className="empty-icon">{paired ? <Cloud aria-hidden /> : <BookOpen aria-hidden />}</div>
+        <div className="empty-icon">{paired ? <Cloud aria-hidden /> : <BrandMark />}</div>
         <h1>{scopedDocuments.length ? "Open a document" : paired || checking ? "No local documents" : "Add your first document"}</h1>
-        {scopedDocuments.length ? <p>Select a document to read it here.</p>
+        {scopedDocuments.length ? <p>Select a file in {origin === projectsView ? "the project" : "Documents"} to read it here.</p>
           : paired ? <p>Read published evidence in <strong>{paired.name}</strong> without downloading the library.</p>
-          : !checking && <p>Register a file where it already lives.</p>}
+          : !checking && <p>Register a file where it already lives, or start a note in your library.</p>}
         {!scopedDocuments.length && path && !checking && <div className="workspace-empty-actions">
           {paired && <button type="button" className="button button-primary" aria-haspopup="dialog"
-            onClick={() => { setMenu(false); setRecall({ query: "", online: true }); }}><Cloud aria-hidden /> Browse workspace</button>}
+            onClick={() => { setMenu(undefined); setRecall({ query: "", online: true }); }}><Cloud aria-hidden /> Browse workspace</button>}
           {!paired?.browseOnly && <>
-            <button type="button" className="button button-outline" disabled={!!working} onClick={() => void registerFiles()}><FolderOpen /> Register files</button>
+            <button type="button" className={paired ? "button button-outline" : "button button-primary"} disabled={!!working}
+              onClick={() => void registerFiles()}><FolderOpen /> Register files</button>
             <button type="button" className="button button-outline" disabled={!!working} onClick={showPathRegistration}><Link2 /> Register paths</button>
+            {!paired && <button type="button" className="button button-outline" disabled={!!working}
+              onClick={() => { setError(""); setDialog("note"); }}><FilePlus2 /> New note</button>}
           </>}
         </div>}
+        {origin === documentsView && path && !scopedDocuments.length && !paired && !checking && <div className="start-routes">
+          <button type="button" onClick={() => selectArea(true)}><FolderKanban aria-hidden />
+            <span>Work on a project<small>Link a folder and record its decisions.</small></span><ChevronRight aria-hidden />
+          </button>
+          <button type="button" aria-haspopup="dialog" onClick={event => {
+            sharedOrigin.current = event.currentTarget;
+            setShared("sign-in");
+          }}><UsersRound aria-hidden />
+            <span>Open an online workspace<small>Sign in to your private notebook or join a shared project.</small></span><ChevronRight aria-hidden />
+          </button>
+          <button type="button" aria-haspopup="dialog"
+            onClick={event => setHistoryView({ kind: "recovery", origin: event.currentTarget })}><ArchiveRestore aria-hidden />
+            <span>Recover a library<small>Review a saved archive before opening a copy.</small></span><ChevronRight aria-hidden />
+          </button>
+        </div>}
+        {scopedDocuments.length > 0 && navHidden && <button type="button" className="button button-outline" onClick={() => setNavHidden(false)}>
+          <PanelLeft /> Show sidebar
+        </button>}
       </div>}
     </div>;
   }
 
   return <div className="app-shell">
     <header className="topbar">
-      <div className="brand"><div className="brand-icon"><BookOpen aria-hidden="true" /></div><strong>Trusticanum</strong></div>
+      <div className="brand">
+        <BrandMark /><strong>Trusticanum</strong>
+        <button type="button" className="icon-btn sidebar-toggle" title={navHidden ? "Show sidebar" : "Hide sidebar"}
+          aria-label="Toggle sidebar" aria-controls="workspace-index" aria-expanded={!navHidden}
+          onClick={() => setNavHidden(value => !value)}><PanelLeft /></button>
+      </div>
+      <nav className="workspace-nav" aria-label="Workspace navigation">
+        <button type="button" aria-pressed={!inProjects} onClick={() => selectArea(false)}>
+          <BookOpen aria-hidden /><span>Documents</span>
+        </button>
+        <button type="button" aria-pressed={inProjects} disabled={!path} onClick={() => selectArea(true)}>
+          <FolderKanban aria-hidden /><span>Projects</span>
+        </button>
+        <button className="recall-launcher" type="button" aria-label="Find evidence" aria-haspopup="dialog"
+          title="Find evidence across activity, decisions and documents (Ctrl+K)" aria-keyshortcuts="Control+k Meta+k"
+          onClick={() => setRecall({ query })}><SearchCode aria-hidden /><span>Evidence</span></button>
+        <button type="button" className="history-launcher" ref={historyLauncher}
+          aria-label="Open History" aria-haspopup="dialog" title="Open History"
+          onClick={() => setHistoryView({ kind: "timeline" })}>
+          <History aria-hidden /><span>History</span>
+        </button>
+        <button type="button" className="team-launcher" ref={sharedLauncher}
+          aria-label="Open Shared workspace" aria-haspopup="dialog" aria-expanded={!!shared} title="Shared workspace"
+          onClick={event => { sharedOrigin.current = event.currentTarget; setShared("project"); }}>
+          <UsersRound aria-hidden /><span>Shared</span>
+        </button>
+      </nav>
       <form className="search-bar" role="search" onSubmit={submitSearch}>
         <Search />
-        <input aria-label={projectId ? "Search project files" : "Search library"}
+        <input ref={localSearch} aria-keyshortcuts="/" aria-label={projectId ? "Search project files" : "Search library"}
           placeholder={inProjects && activeProject ? `Search ${activeProject.title}` : "Search your library"} value={query} onChange={event => {
           setQuery(event.target.value);
           if (!event.target.value) clearSearch();
         }} disabled={!path} />
         {query && <button className="icon-btn" type="button" onClick={clearSearch} aria-label="Clear search"><X /></button>}
         {path && !projectId && <SearchSettings key={path} libraryPath={path} onModeChange={() => { if (searched) void performSearch(searched); }} />}
-        <button className="recall-launcher" type="button" aria-label="Find evidence" aria-haspopup="dialog"
-          title="Find evidence across activity, decisions and documents (Ctrl+K)"
-          onClick={() => { setMenu(false); setRecall({ query }); }}><SearchCode /><span>Evidence</span></button>
+        {!query && <kbd aria-hidden>/</kbd>}
       </form>
       <div className="top-actions">
-        <button type="button" className="button button-outline team-launcher" ref={sharedLauncher}
-          aria-label="Open Shared workspace" aria-haspopup="dialog" aria-expanded={shared} title="Shared workspace"
-          onClick={() => { setMenu(false); setShared(true); }}>
-          <UsersRound aria-hidden="true" /><span>Shared</span>
-        </button>
-        <button type="button" className="button button-outline history-launcher" ref={historyLauncher}
-          aria-label="Open History" aria-haspopup="dialog" title={historyView ? undefined : "Open History"}
-          onClick={() => { setMenu(false); setHistoryView({ kind: "timeline" }); }}>
-          <History aria-hidden="true" /><span>History</span>
-        </button>
-        <button type="button" className="icon-btn" ref={settingsLauncher}
-          aria-label="Open activity settings" aria-haspopup="dialog" title="Activity settings"
-          onClick={() => { setMenu(false); setHistoryView({ kind: "settings" }); }}>
-          <Settings aria-hidden="true" />
-        </button>
+        <ReadingType desktop />
+        <WorkspaceHelp />
         <AppearanceControl appearance={appearance} onAppearanceChange={setAppearance} />
-        <div className="add-control" onKeyDown={event => { if (event.key === "Escape") setMenu(false); }}>
-          <button className="button button-primary" disabled={!!working || !path} onClick={() => setMenu(!menu)} aria-expanded={menu}><Plus /> Add knowledge <ChevronDown className="chevron" /></button>
-          {menu && <div className="add-menu">
-            <button onClick={() => void registerFiles()}><FolderOpen /> Register files</button>
-            <button onClick={showPathRegistration}><Link2 /> Register paths</button>
-            <button onClick={() => { setMenu(false); setError(""); setDialog("doi"); }}><Link2 /> Import by DOI</button>
-            <button onClick={() => { setMenu(false); setError(""); setDialog("note"); }}><FilePlus2 /> New note</button>
-          </div>}
-        </div>
+        <button type="button" className="icon-btn" ref={settingsLauncher}
+          aria-label="Open activity settings" aria-haspopup="dialog" title="Settings and recovery"
+          onClick={() => setHistoryView({ kind: "settings" })}>
+          <Settings aria-hidden />
+        </button>
+        <button className="button button-primary add-control" type="button" disabled={!!working || !path}
+          aria-label="Add knowledge" title="Add knowledge" aria-haspopup="menu" aria-expanded={!!menu} onClick={event => {
+            const trigger = event.currentTarget;
+            const { right, bottom } = trigger.getBoundingClientRect();
+            setMenu(menu ? undefined : { trigger, x: right - 230, y: bottom + 6 });
+          }}><Plus aria-hidden /><span>Add knowledge</span><ChevronDown className="chevron" aria-hidden /></button>
+        {menu && <ContextMenu label="Add knowledge" anchor={menu} onClose={closeAddMenu} groups={[
+          { items: [
+            { label: "Register files", icon: <FolderOpen />, select: () => void registerFiles() },
+            { label: "Register paths", icon: <Link2 />, select: showPathRegistration },
+          ] },
+          { items: [
+            { label: "New note", icon: <FilePlus2 />, select: () => { setError(""); setDialog("note"); } },
+            { label: "Import by DOI", icon: <BookOpen />, select: () => { setError(""); setDialog("doi"); } },
+          ] },
+        ]} />}
       </div>
     </header>
 
-    <div className={`workspace-grid${showDocumentDetails ? " has-details" : ""}`} style={panelStyles}>
-      <aside className="workspace-sidebar" aria-label="Workspace sidebar">
-        <nav className="sidebar-navigation" aria-label="Workspace navigation">
-          <div className="sidebar-tabs">
-            <button type="button" aria-pressed={!inProjects} onClick={() => setInProjects(false)}><BookOpen /><span>Documents</span></button>
-            <button type="button" aria-pressed={inProjects} disabled={!path} onClick={() => setInProjects(true)}>
-              <FolderKanban /><span>Projects</span>
-            </button>
-          </div>
-          <div className="sidebar-actions">
-            <button type="button" className="icon-btn" title="Refresh library contents" aria-label="Refresh library contents"
-              disabled={!path || !!working} onClick={refreshLibrary}><RefreshCw /></button>
-            <button type="button" className="icon-btn" aria-label="Restore workspace session"
-              title={Object.keys(drafts).length ? "Save drafts before restoring the session" : "Restore saved workspace session"}
-              disabled={!path || !!working || Object.keys(drafts).length > 0} onClick={restoreSession}><RotateCcw /></button>
-          </div>
-        </nav>
+    <div className={`workspace-grid${showDocumentDetails ? " has-details" : ""}${navHidden ? " nav-hidden" : ""}`} style={panelStyles}>
+      <aside className="workspace-sidebar" aria-label="Workspace sidebar" hidden={navHidden} id="workspace-index">
         <SidebarSections library={path} sections={[
           { id: "projects", title: "Projects", visible: inProjects,
             content: <div ref={setProjectNavigationContainer} className="sidebar-project-portal" /> },
@@ -1298,16 +1390,16 @@ export function Workspace() {
         ]} />
       </aside>
 
-      <PaneResizeHandle label="Resize workspace sidebar" variant="nav" width={navWidth}
-        min={navMin} max={navMax} onResize={width => resizePanel("navWidth", width)} />
+      {!navHidden && <PaneResizeHandle label="Resize workspace sidebar" variant="nav" width={navWidth}
+        min={navMin} max={navMax} onResize={width => resizePanel("navWidth", width)} />}
 
       <main className="main-workspace" aria-label={showProjects ? "Projects workspace" : "Reading workspace"}>
-        {!viewingProjectList && <div className="tabs-bar">
+        {!viewingProjectList && (inProjects || tabs.length > 0) && <div className="tabs-bar">
           {inProjects && activeProject && <div className="document-tab project-overview-tab" data-selected={showProjects}>
             <button type="button" className="tab-main" aria-current={showProjects ? "true" : undefined}
-              title={`${activeProject.title} overview`} onClick={() => setProjectOverview(true)}>Overview</button>
+              title={`${activeProject.title} overview`} onClick={() => setProjectOverview(true)}><PanelTop aria-hidden />Overview</button>
           </div>}
-          <div className="tabs" aria-label="Open documents">
+          <div className="tabs" role="group" aria-label="Open documents">
             {tabs.map(id => {
               const doc = documents.find(item => item.id === id);
               const selected = !showProjects && !activeProjectFile && activeDoc?.id === id;
@@ -1320,7 +1412,7 @@ export function Workspace() {
                   if (primary?.id === id) setActive("primary");
                   else if (beside?.id === id) setActive("beside");
                   else openDocument(doc);
-                }}><FileText /><span>{doc.title}</span>{drafts[id] !== undefined && <span className="dirty-dot" aria-label="Unsaved changes" />}</button>
+                }}><FileText /><span>{doc.title}</span>{drafts[id] !== undefined && <span className="dirty-dot" role="img" aria-label="Unsaved changes" />}</button>
                 <button className="icon-btn close-tab" aria-label={`Close ${doc.title}`} onClick={() => closeDocument(id)}><X /></button>
               </div>;
             })}
@@ -1337,7 +1429,9 @@ export function Workspace() {
           </div>
           {!showProjects && !activeProjectFile && <div className="tab-tools">
             <button className="icon-btn" title="Toggle split view" aria-label="Toggle split view" aria-pressed={!!beside} disabled={tabs.length < 2} onClick={toggleSplit}><Columns2 /></button>
-            <button className="icon-btn" title="Toggle details" aria-label="Toggle details" aria-pressed={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}><PanelRight /></button>
+            <button className="icon-btn" title="Toggle details" aria-label="Toggle details" ref={detailsToggle}
+              aria-pressed={showDocumentDetails} disabled={!activeDoc}
+              onClick={() => narrow ? setDetailsDrawer(!detailsDrawer) : setDetailsOpen(!detailsOpen)}><PanelRight /></button>
           </div>}
         </div>}
         {path && <Projects key={path} visible={showProjects} activityVisible={inProjects} activeProjectId={selectedProjectId}
@@ -1356,23 +1450,29 @@ export function Workspace() {
         {renderReadingWorkspace(documentsView, documentsReading, documents, !inProjects)}
         {renderReadingWorkspace(projectsView, projectsReading, projectScopeDocuments,
           inProjects && !projectOverview && !selectedProjectFile)}
+        {inProjects && activeProject && !showProjects && (activeProjectFile || activeDoc) &&
+          <ProjectConsole key={activeProject.id} project={activeProject}
+            onOpen={key => setRecall({ query: "", localTimeline: { key } })} />}
         {error && <div className="error-banner" role="alert"><span>{error}</span><button className="icon-btn" onClick={() => setError("")} aria-label="Dismiss error"><X /></button></div>}
       </main>
 
       {showDocumentDetails && <>
         <PaneResizeHandle label="Resize details" variant="details" width={detailsWidth} direction={-1}
           min={148} max={detailsMax} onResize={width => resizePanel("detailsWidth", width)} />
-        <aside className="context-panel" aria-label="Document details">
-        <div className="panel-title"><h2>Details</h2></div>
+        <aside className="context-panel" ref={detailsPanel} aria-label="Document details">
+        <div className="panel-title"><h2>Document details</h2>
+          <button type="button" className="icon-btn" title="Close details" aria-label="Close details" onClick={closeDetails}><X /></button>
+        </div>
         {activeDoc && activeVersion ? <div className="context-content">
-          <h3>{activeDoc.title}</h3>
-          <dl>
+          <div className="outline-slot" ref={setOutlineTarget} />
+          <h3>Properties</h3>
+          <dl className="document-facts">
             <dt>Type</dt><dd>{kindLabel(activeDoc)}</dd>
             <dt>Source</dt><dd title={selectedVersion?.source ?? activeDoc.source}>{selectedVersion?.source ?? activeDoc.source}</dd>
             {activeDoc.source_path && <><dt>Registered path</dt><dd title={activeDoc.source_path}>{activeDoc.source_path}</dd></>}
             {activeDoc.research && <><dt>Identifier</dt><dd>{activeDoc.research.identifier}</dd>
               {activeDoc.research.published && <><dt>Published</dt><dd>{activeDoc.research.published}</dd></>}</>}
-            <dt>Storage</dt><dd>{activeDoc.source_path ? "Registered" : activeDoc.managed ? "Managed" : "Linked"}</dd>
+            <dt>Storage</dt><dd>{activeDoc.source_path ? "Registered in place" : activeDoc.managed ? "Managed copy" : "Linked"}</dd>
             {activeDoc.collections.length > 0 && <><dt>Collections</dt><dd>{activeDoc.collections.join(", ")}</dd></>}
             {activeDoc.tags.length > 0 && <><dt>Tags</dt><dd>{activeDoc.tags.join(", ")}</dd></>}
           </dl>
@@ -1404,7 +1504,7 @@ export function Workspace() {
             </select>
             <button className="button button-outline" disabled={!!working}
               onClick={() => { setError(""); setDialog("tag"); }}><Tag /> Add tag</button>
-            <button type="button" className="button button-outline" disabled={!!working}
+            <button type="button" className="button button-outline remove-document" disabled={!!working}
               onClick={() => requestDocumentRemoval(activeDoc)}><Trash2 /> Remove document</button>
           </div>
           {activeFile.pdf && <AnnotationPanel highlights={activeFile.annotations?.data?.highlights} error={activeFile.annotations?.error}
@@ -1417,7 +1517,9 @@ export function Workspace() {
             }} />}
           {activePdf && <section className="backlinks" aria-label="Backlinks">
             <h4>Backlinks</h4>
-            {backlinks.length ? backlinks.map(link => <button type="button" className="reference-link"
+            {currentBacklinks?.error ? <p role="alert">Could not load backlinks. {currentBacklinks.error}</p>
+              : !currentBacklinks?.links ? <p role="status">Loading backlinks…</p>
+              : currentBacklinks.links.length ? currentBacklinks.links.map(link => <button type="button" className="reference-link"
               key={`${link.note_id}:${link.version_id}:${link.page}`} onClick={() => {
                 const note = documents.find(doc => doc.id === link.note_id);
                 if (note) openDocument(note, { version: link.note_version_id });
@@ -1428,7 +1530,15 @@ export function Workspace() {
         </aside>
       </>}
     </div>
-    <footer className="status-bar"><span><span className="status-dot" />Local library</span><span role="status">
+    <footer className="status-bar"><span><HardDrive aria-hidden />Local library</span>
+      <div className="sidebar-actions">
+        <button type="button" className="icon-btn" title="Refresh library contents" aria-label="Refresh library contents"
+          disabled={!path || !!working} onClick={refreshLibrary}><RefreshCw /></button>
+        <button type="button" className="icon-btn" aria-label="Restore workspace session"
+          title={Object.keys(drafts).length ? "Save drafts before restoring the session" : "Restore saved workspace session"}
+          disabled={!path || !!working || Object.keys(drafts).length > 0} onClick={restoreSession}><RotateCcw /></button>
+      </div>
+      <span role="status">
       {working ?? (importNotice || `${documents.length} ${documents.length === 1 ? "document" : "documents"}`)}
     </span></footer>
     {path && draggedFiles > 0 && <div className="file-drop-overlay" role="status">
@@ -1452,11 +1562,14 @@ export function Workspace() {
       onCancel={() => { setHighlightNote(undefined); setError(""); }} onSave={saveHighlightNote} />}
     {pageNote && <PdfNoteDialog title="Page note" busy={!!working} error={error}
       onCancel={() => { setPageNote(undefined); setError(""); }} onSave={savePageNote} />}
-    {shared && <DesktopTeamDialog onClose={() => {
-      setShared(false);
-      requestAnimationFrame(() => sharedLauncher.current?.focus({ preventScroll: true }));
+    {shared && <DesktopTeamDialog showSignIn={shared === "sign-in"} returnLabel={returnLabel} onClose={() => {
+      setShared(undefined);
+      requestAnimationFrame(() => {
+        (sharedOrigin.current?.isConnected ? sharedOrigin.current : sharedLauncher.current)?.focus({ preventScroll: true });
+        sharedOrigin.current = null;
+      });
     }} />}
-    {recall && <EvidenceBrowser initialQuery={recall.query} online={recall.online}
+    {recall && <EvidenceBrowser returnLabel={returnLabel} initialQuery={recall.query} online={recall.online} localTimeline={recall.localTimeline}
       scope={!recall.online && projectId ? { id: projectId, label: activeProject?.title ?? projectId } : undefined}
       onClose={() => setRecall(undefined)} onOpen={hit => {
         setRecall(undefined);
@@ -1468,9 +1581,10 @@ export function Workspace() {
         }, !scoped);
         else setError("This document is no longer in the library. Refresh to see the current list.");
       }} />}
-    {historyView && <HistoryDialog initialSettings={historyView.kind !== "timeline"} initialScope={historyView.scope}
+    {historyView && <HistoryDialog returnLabel={returnLabel} initialSettings={historyView.kind !== "timeline"} initialScope={historyView.scope}
       library={path ? { path, switchBlocked, openLibrary: openRecoveredLibrary } : undefined}
-      focusSection={historyView.kind === "codex" ? "integrations" : historyView.kind === "review" ? "projects" : undefined} onClose={() => {
+      focusSection={historyView.kind === "codex" ? "integrations" : historyView.kind === "review" ? "projects"
+        : historyView.kind === "recovery" ? "recovery" : undefined} onClose={() => {
       setHistoryView(undefined);
       setPairedWorkspace(undefined);
       setProjectsRevision(revision => revision + 1);
@@ -1499,7 +1613,7 @@ function RemovalDialog({ removal, busy, error, dirty, onCancel, onRemove }: {
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="dialog-actions">
       <button type="button" className="button button-outline" autoFocus disabled={busy} onClick={onCancel}>Cancel</button>
-      <button type="button" className="button button-primary" disabled={busy} onClick={onRemove}>{title}</button>
+      <button type="button" className="button button-danger" disabled={busy} onClick={onRemove}>{title}</button>
     </div>
   </dialog>;
 }
@@ -1525,6 +1639,8 @@ function InputDialog({ mode, busy, error, onCancel, onSubmit }: {
       if (!busy && value.trim()) onSubmit(mode === "paths" || mode === "relink" ? value : value.trim());
     }}>
       <h2 id="dialog-title">{title}</h2>
+      {mode === "paths" && <p className="dialog-help">The original files stay where they are. Add PDF, Markdown, HTML or text files to your searchable library.</p>}
+      {mode === "relink" && <p className="dialog-help">Choose the new location of the original file.</p>}
       <label htmlFor="entry-value">{label}</label>
       {mode === "paths"
         ? <textarea id="entry-value" autoFocus required rows={5} value={value} onChange={event => setValue(event.target.value)}

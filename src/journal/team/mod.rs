@@ -5,10 +5,14 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
 mod access;
+pub(super) use access::{
+    BROWSER_IDLE_MS, BROWSER_LIMIT_MS, SCHEMA as GRANT_SCHEMA, issue, random_hex,
+};
 pub(crate) use access::{RejectedAction, RevokedCredential};
 mod preview;
 pub use preview::{Preview, preview_local};
 mod store;
+pub(super) use store::execute;
 pub(crate) use store::{restore_entry, setup as setup_team_history};
 
 #[derive(

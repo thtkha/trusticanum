@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod history;
+mod history_archive;
 mod markdown_math;
 mod recovery;
 mod source_highlight;
 mod team;
+mod workspace_browser;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -1164,6 +1166,8 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(history_archive::ArchiveSelection::default())
+        .manage(recovery::LocalSnapshotSelection::default())
         .setup(|app| {
             let preferences = app.path().app_config_dir()?.join("library.json");
             let appimage = cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some();
@@ -1270,6 +1274,9 @@ fn main() {
             semantic_status,
             team::team_session,
             team::team_saved,
+            team::team_browser_workspace,
+            team::team_review_browser_origin,
+            team::team_open_in_browser,
             team::team_forget,
             team::team_preview,
             team::team_claim,
@@ -1278,6 +1285,14 @@ fn main() {
             team::team_prepare_evidence,
             history::history_status,
             history::history_pairing,
+            history::history_open_workspace,
+            history::history_exclusion_preview,
+            history::history_exclude_folder,
+            history::history_remove_exclusion,
+            history_archive::history_archive_export,
+            history_archive::history_archive_review,
+            history_archive::history_archive_cancel,
+            history_archive::history_archive_import,
             history::history_pair_preview,
             history::history_pair_confirm,
             history::history_action,
@@ -1293,6 +1308,10 @@ fn main() {
             recovery::recovery_preview,
             recovery::recovery_publish,
             recovery::recovery_restore,
+            recovery::recovery_export_local,
+            recovery::recovery_verify_local,
+            recovery::recovery_cancel_local,
+            recovery::recovery_restore_local,
             recovery::recovery_libraries,
             recovery::recovery_open,
         ])

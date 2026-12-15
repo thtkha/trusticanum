@@ -1,6 +1,8 @@
 # Share one project, not the owner's journal
 
-An engineer sees a failed rollout, asks a colleague to investigate, and wants the next agent to know why the release is still on hold. Nobody else should be able to search their unrelated projects. Start with a **team invitation**, not a device pairing code.
+An engineer sees a failed rollout, asks a colleague to investigate, and wants the next agent to know why the release is still on hold. Nobody else should be able to search their unrelated projects. For regular coworkers use [sign-in and persistent project roles](accounts.md). For occasional guests and named agents use a **team invitation**, not an owner device pairing code.
+
+This page explains the invitation and scoped project protocol. **A membership is not a credential.** A signed-in person can generate their own linked device code in **My devices**. An independent invitation is meant for a particular project, role, recipient and channel.
 
 | Connection | What the recipient can read | What they can change |
 | --- | --- | --- |
@@ -12,7 +14,7 @@ One Rust server supports both services. They use different credentials. A team n
 
 ## 1. Issue access on the server
 
-[Start the private HTTPS host](workspace-recovery.md#run-the-server) or use [the Docker deployment](docker-headless.md). Run administration on that server; for Compose, prefix a command with `docker compose exec -T server` using the same project and Compose files used to start it. Only the operator needs access to its state directory.
+[Start the private HTTPS host](workspace-recovery.md#run-the-server) or use [the Docker deployment](docker-headless.md). Project managers on an account-enabled service can use **Manage access** in the browser. For the operator alternative, run the commands below on the server; for Compose, prefix a command with `docker compose exec -T server` using the same project and Compose files used to start it. Only the operator needs access to its state directory.
 
 Use the actual ID from the contributor's `trusticanum activity` or `trusticanum recall projects` if they want to share local citations. A new arbitrary project ID is also valid for an initially empty shared notebook. Issuing an invitation does not scan or publish anything.
 
@@ -83,6 +85,8 @@ Compare `entry.key` (the saved edition) with `current.key` (this record's latest
 
 ## 4. Let a named agent participate
 
+On an account-enabled site, a project manager can choose **Manage access → Project credentials → Named AI agent → Issue invitation**. Expand **Set up MCP** on that agent’s row for enrollment steps and a copyable Codex TOML or `mcpServers` JSON entry. Only the grant ID appears in the configuration, never the invitation code. Send the one-time code to the operator separately. The setup starts read-only, even for an Editor. Enabling writes changes the launcher, not the grant. After enrollment, merge the entry into the agent’s private configuration, restart its client and confirm `shared_status`. Choose **Revoke** on that row to end access.
+
 Launch stdio MCP from the separately enrolled **agent** profile. Keep the grant fixed in the client configuration. No definition of the personal journal or filesystem can be supplied by the tool caller.
 
 ```sh
@@ -95,7 +99,7 @@ Use `shared_status`, `list_shared`, `read_shared` and `shared_history`. Set `inc
 
 ## 5. Desktop and optional web client
 
-In the desktop choose **Shared**. Review a device invitation, browse shared records, open a saved citation, or contribute without replacing the open personal document. Desktop sharing previews one local item. Logout and local credential removal are different operations.
+In the desktop choose **Shared**. Use **Connect a project** to review a device invitation or code before joining. Once connected, browse shared records, open a saved citation, or contribute without replacing the open personal document. **Sign in on the web** opens the reviewed workspace address in your system browser; it does not sign in the desktop. To link an account's project to the desktop, [get a device code in the browser](desktop-workflows.md#join-a-team-from-the-desktop). The top-left arrow returns you to the local reader without saving its draft. If a separate shared edit is unsaved, choose whether to stay or discard that edit. Desktop sharing previews one local item. Logout and local credential removal are different operations.
 
 In either interface, expand **Exact version key → Copy citation**. In the intended shared project, paste the complete `shared:` key into search and submit. This opens that immutable version even if its wording no longer appears in the current record. **Open current version** follows the latest non-conflict edition. An editor can use **Reconcile conflict** on a pending branch regardless of age. A resolved branch is still readable. Ordinary words search current records only. Use a personal evidence view for private source keys.
 
@@ -106,7 +110,7 @@ trusticanum server serve --listen 127.0.0.1:8443 --cert server.pem --key server.
   --web-root /opt/trusticanum/site --web-origin https://127.0.0.1:8443
 ```
 
-**Reserve one dedicated, trusted hostname per browser workspace.** Different ports are not separate cookie boundaries. Do not put unrelated HTTPS services or other browser workspaces on that host. See [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265#section-8.5). The loopback URL is for an isolated, trusted development machine only. Use a certificate trusted by the browser for that exact host. Open the root URL and paste a **browser** invitation. Only the team view is served, not the owner's desktop, local files or admin controls. The server preloads three fixed assets; restart it to change assets. Preserve the exact Host and Origin when using a proxy. The service checks the configured origin on browser requests and does not trust forwarded host headers. [Origin verification](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#verifying-the-origin-with-standard-headers). A browser can work with shared records and versions. Local evidence selection remains on the source device. Browser sessions expire after 30 minutes idle or eight hours total. Passive status checks do not extend the session. Use a new code after logout or expiry.
+**Reserve one dedicated, trusted hostname per browser workspace.** Different ports are not separate cookie boundaries. Do not put unrelated HTTPS services or other browser workspaces on that host. See [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265#section-8.5). The loopback URL is for an isolated, trusted development machine only. Use a certificate trusted by the browser for that exact host. Open the root URL and paste a **browser** invitation. With these flags only the team view is served, not the owner's desktop, local files or admin controls. [OIDC and optional administration](accounts.md#enable-accounts) require separate settings. The server preloads three fixed assets; restart it to change assets. Preserve the exact Host and Origin when using a proxy. The service checks the configured origin on browser requests and does not trust forwarded host headers. [Origin verification](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#verifying-the-origin-with-standard-headers). A browser can work with shared records and versions. Local evidence selection remains on the source device. Browser sessions expire after 30 minutes idle or eight hours total. Passive status checks do not extend the session. Use a new code after logout or expiry for an invitation-only session. An account holder signs back in instead.
 
 ## 6. Withdraw access or recover a server
 
@@ -117,8 +121,8 @@ trusticanum server team-revoke --grant "$grant"
 trusticanum server team-revoke --project "$project" --member Rae
 ```
 
-Membership listings contain active credentials' identities, never reusable secrets. Revoke a pending invitation by the grant ID on its offer. `team logout --grant ID` signs a device out on the server. If the server can no longer be contacted, `team forget --grant ID` clears only this device's credential; ask the operator to revoke the grant too.
+The commands above operate on project credentials, **not** persistent SSO memberships. A manager changes those under **Manage access**. Review all effective group rules and linked devices when offboarding. Membership listings contain active credentials' identities, never reusable secrets. Revoke a pending invitation by the grant ID on its offer. `team logout --grant ID` signs a device out on the server. If the server can no longer be contacted, `team forget --grant ID` clears only this device's credential; ask the operator to revoke the grant too.
 
 Team operations are online, including citation reads. The app does not maintain an offline shared-record cache or queue offline edits. A personal journal can still record separately while disconnected. Server revocation blocks the next authorized operation; an open window rechecks on refresh, focus and periodically. It cannot recall information a person, agent, clipboard, screen capture or export already retained.
 
-Use [a verified backup](workspace-recovery.md#restore-after-losing-the-server), not the client's cached identity, for recovery. Format 3 preserves the shared history and attribution, including unresolved conflicts, but restores no active memberships, cookies or pending invitations. After server replacement issue new invitations. Check `server status` for `team_versions` and `protected_team_versions` separately from personal event and snapshot counts.
+Use [a verified backup](workspace-recovery.md#restore-after-losing-the-server), not the client's cached identity, for recovery. Format 3 preserves the shared history and attribution, including unresolved conflicts, but restores no active memberships, cookies or pending invitations. After server replacement issue new invitations. On an [account-enabled server](accounts.md#upgrade-and-recovery), format 4 also retains personal notebooks and prior assignment history; restore the directory and review access separately. Check `server status` for `team_versions` and `protected_team_versions` separately from personal event and snapshot counts.

@@ -1,18 +1,20 @@
 import {
-  Activity, ArrowLeft, CalendarDays, ChevronDown, ChevronRight, CircleCheck, Cloud, Copy, FolderOpen, History, Pause,
-  Play, RefreshCw, Search, Server, Settings2, Terminal, Unplug, X,
+  Activity, ArchiveRestore, ArrowLeft, CalendarDays, ChevronDown, ChevronRight, CircleCheck, Cloud, Copy, ExternalLink, FolderOpen, History, Pause,
+  Play, RefreshCw, Search, Server, Settings2, Terminal, Unplug,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { client, explain, type Project } from "./client";
 import {
   historyClient, type Coverage, type Delivery, type EventHeader, type EventKind, type EventSummary,
-  type Evidence, type JournalAction, type JournalEvent, type JournalStatus, type Pairing, type TimelineFilter, type TimelinePage,
+  type Evidence, type ExclusionAction, type JournalAction, type JournalEvent, type JournalStatus, type Pairing, type TimelineFilter, type TimelinePage,
 } from "./history-client";
 import { ActivityDisclosure, projectActivityScope, projectFolders, type HistoryScope } from "./project-activity";
 import { BackupInformation, LibraryRecovery, type LibraryRecoveryContext } from "./library-recovery";
 import { WorkspacePairing } from "./workspace-pairing";
 import { TranscriptImport } from "./transcript-import";
 import { EvidenceBrowser } from "./evidence-browser";
+import { HistoryArchive } from "./history-archive";
+import { HistoryExclusions } from "./history-exclusions";
 import "./history.css";
 
 const eventLabel: Record<EventKind, string> = {
@@ -37,6 +39,7 @@ const coverageNote: Record<Coverage, string | undefined> = {
 const sourceLabel = { run: "Command wrapper", record: "Submitted result", codex: "Codex hook", claude: "Claude Code hook",
   codex_transcript: "Imported Codex session", claude_transcript: "Imported Claude Code session" };
 const readableTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const activityDay = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 const exactTime = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
   fractionalSecondDigits: 3, timeZoneName: "short",
@@ -50,6 +53,21 @@ function Timestamp({ value, exact = false }: { value?: number | null; exact?: bo
   if (!Number.isFinite(date.getTime())) return <span className="history-muted">Invalid timestamp</span>;
   const iso = date.toISOString();
   return <time dateTime={iso} title={iso}>{(exact ? exactTime : readableTime).format(date)}</time>;
+}
+
+// Group consecutive events without sorting: the backend's capture sequence
+// remains authoritative even when an imported event has an older timestamp.
+function activityRuns(events: EventSummary[]) {
+  const groups: { label: string; events: EventSummary[] }[] = [];
+  for (const event of events) {
+    const instant = event.occurred_at_ms ?? event.observed_at_ms;
+    const label = instant != null && Number.isFinite(new Date(instant).getTime())
+      ? activityDay.format(instant) : "Date not supplied";
+    const previous = groups.at(-1);
+    if (previous?.label === label) previous.events.push(event);
+    else groups.push({ label, events: [event] });
+  }
+  return groups;
 }
 
 function Badge({ children, tone = "quiet", title }: { children: ReactNode; tone?: "quiet" | "ok" | "caution" | "danger"; title?: string }) {
@@ -134,13 +152,15 @@ function safeEnd(value: string, index: number) {
   return next >= 0xdc00 && next <= 0xdfff ? bounded - 1 : bounded;
 }
 
-function EvidenceBlock({ title, text, coverage, bytes }: { title: string; text?: string | null; coverage?: Coverage; bytes?: number | null }) {
+function EvidenceBlock({ title, text, coverage, bytes, prose }: {
+  title: string; text?: string | null; coverage?: Coverage; bytes?: number | null; prose?: boolean;
+}) {
   const [pages, setPages] = useState([0]);
   const start = pages.at(-1)!;
   const end = text ? safeEnd(text, start + textPageSize) : 0;
   const paged = !!text && text.length > textPageSize;
   const hasText = text != null && text.length > 0;
-  return <section className="history-evidence-block" aria-label={title}>
+  return <section className="history-evidence-block" aria-label={title} data-prose={prose || undefined}>
     <header>
       <h3>{title}</h3>
       <div className="history-badges">
@@ -174,9 +194,7 @@ function EventDetail({ selected, event, error, projectLabel, onBack, onRetry }: 
   onRetry: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (window.matchMedia("(max-width: 720px)").matches) heading.current?.focus();
-  }, [selected.event_id]);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [selected.event_id]);
   const header = event?.header ?? selected;
   const { evidence } = event ?? {};
   const textTitle = header.kind === "prompt" ? "Prompt" : header.kind === "reply" ? "Reply"
@@ -193,19 +211,19 @@ function EventDetail({ selected, event, error, projectLabel, onBack, onRetry }: 
       <button type="button" className="button button-outline history-detail-back" onClick={onBack}>
         <ArrowLeft aria-hidden="true" /> Timeline
       </button>
-      <p className="history-eyebrow">{sourceLabel[header.source] ?? header.source}</p>
       <div className="history-evidence-heading">
         <h2 id="history-evidence-heading" tabIndex={-1} ref={heading}>{eventType(header)}</h2>
         <CopyButton value={header.event_id} label="Copy event ID" />
       </div>
+      <p className="history-event-byline"><strong title={header.project_id}>{projectLabel}</strong>
+        <span>{sourceLabel[header.source] ?? header.source}</span>
+        <span>{header.occurred_at_ms == null ? "Observed " : ""}<Timestamp value={header.occurred_at_ms ?? header.observed_at_ms} exact /></span></p>
       <div className="history-badges">
         <DeliveryBadge delivery={selected.delivery} />
         <BackupBadge included={selected.backed_up} />
         <Outcome event={evidence ?? selected} kind={header.kind} />
         <Flags event={evidence ?? selected} />
       </div>
-      <p className="history-event-byline"><span title={header.project_id}>{projectLabel}</span>
-        <span>{header.occurred_at_ms == null ? "Observed " : ""}<Timestamp value={header.occurred_at_ms ?? header.observed_at_ms} exact /></span></p>
     </div>
     <details className="history-record-details">
       <summary>Record details <code title={header.event_id}>{shortId(header.event_id)}</code></summary>
@@ -229,7 +247,8 @@ function EventDetail({ selected, event, error, projectLabel, onBack, onRetry }: 
         {failed && !evidence.combined_output && standardError}
         {evidence.argv?.length > 0 && <EvidenceBlock title="Arguments · exact JSON" text={JSON.stringify(evidence.argv, null, 2)} />}
         {(evidence.text != null || evidence.text_state && evidence.text_state !== "unavailable") && <EvidenceBlock
-          title={textTitle} text={evidence.text} coverage={evidence.text_state} />}
+          title={textTitle} text={evidence.text} coverage={evidence.text_state}
+          prose={header.kind === "prompt" || header.kind === "reply" || header.kind === "interruption"} />}
         {evidence.spawn_error && <p className="history-muted">Launch error: <code>{evidence.spawn_error}</code></p>}
         {evidence.combined_output
           ? <EvidenceBlock title="Combined tool output" text={evidence.stdout} coverage={evidence.stdout_state} bytes={evidence.stdout_bytes} />
@@ -245,10 +264,14 @@ function Empty({ title, children, icon = <History aria-hidden="true" /> }: { tit
 }
 
 type SettingsJournalAction = Exclude<JournalAction, { action: "link_project" }>
-  | { action: "pair_confirm"; review: Pairing; code: string; browseOnly: boolean };
+  | ExclusionAction
+  | { action: "pair_confirm"; review: Pairing; code: string; browseOnly: boolean }
+  | { action: "open_workspace"; serverId: string; origin: string };
 type SettingsAction = (action: SettingsJournalAction) => Promise<boolean>;
 type SettingsProps = { status: JournalStatus; busy: boolean; perform: SettingsAction };
 type SettingsSection = "projects" | "integrations" | "workspace" | "recovery";
+const headingId = (section: SettingsSection) => section === "recovery"
+  ? "history-archive-heading" : `activity-${section}-heading`;
 
 function FirstActivity({ status, busy, showSettings }: {
   status: JournalStatus; busy: boolean; showSettings: (section: SettingsSection) => void;
@@ -291,6 +314,16 @@ function projectName(id: string, projects: Project[], routes: JournalStatus["rou
   return id;
 }
 
+function OpenInBrowser({ status, busy, perform }: SettingsProps) {
+  const { remote_host: origin, server_id: serverId } = status;
+  if (status.delivery !== "connected" || !origin?.startsWith("https://") || !serverId) return null;
+  return <button type="button" className="button button-outline" disabled={busy}
+    title="Open the paired workspace’s website in your default browser, if enabled on the server"
+    onClick={() => void perform({ action: "open_workspace", serverId, origin })}>
+    <ExternalLink aria-hidden="true" /> Open workspace in browser
+  </button>;
+}
+
 function WorkspaceConnection({ status, busy, perform, visible }: SettingsProps & { visible: boolean }) {
   const [alias, setAlias] = useState("");
   const [receiveOnly, setReceiveOnly] = useState(false);
@@ -314,6 +347,7 @@ function WorkspaceConnection({ status, busy, perform, visible }: SettingsProps &
         : status.workspace_pending ? "Connect to an existing workspace to recover your history on this device. Get its HTTPS URL and a one-time code from the owner."
         : <>This device is already set up for <strong>{status.workspace_id}</strong>. Connect to a server for that workspace. Your existing local history stays here.</>}</p>
       {connected ? <>
+        <OpenInBrowser status={status} busy={busy} perform={perform} />
         {status.browse_only ? <button type="button" className="button button-outline" disabled={busy}
           onClick={() => { if (status.remote_host) void perform({ action: "connect", value: status.remote_host, receiveOnly: true }); }}>
           Download all activity and start receiving updates
@@ -395,7 +429,6 @@ function CaptureProjects({ status, busy, perform, projects, projectsError, initi
   const attached = allLinked.filter(item => item.project.archived_at_ms == null);
   const manual = projects && !projectsError ? status.routes.filter(route => route.project_id !== null
     && !allLinked.some(item => item.path === route.path && item.project.id === route.project_id)) : [];
-  const excluded = status.routes.filter(route => route.project_id === null);
   const candidates = attached.map(({ project, path }) => ({
     project, path, key: JSON.stringify([project.id, path]), scope: projectActivityScope(project, status.routes, path),
   }));
@@ -472,10 +505,10 @@ function CaptureProjects({ status, busy, perform, projects, projectsError, initi
         </button>
       </div>
       <p>Pausing recording on this device does not stop workspace sync.</p>
-      {(manual.length > 0 || excluded.length > 0) && <details className="activity-disclosure">
+      {manual.length > 0 && <details className="activity-disclosure">
         <summary>Advanced folder permissions</summary>
-        {manual.length > 0 && <p>These are separate folder approvals. Review the exact path before stopping recording.</p>}
-        {manual.length > 0 && <ul className="activity-projects">
+        <p>These are separate folder approvals. Review the exact path before stopping recording.</p>
+        <ul className="activity-projects">
           {manual.map(route => {
             const id = route.project_id!;
             const name = projectName(id, projects ?? [], [route]);
@@ -486,11 +519,7 @@ function CaptureProjects({ status, busy, perform, projects, projectsError, initi
                 onClick={() => void perform({ action: "unlink_project", value: id, expectedFolder: route.path })}>Stop recording</button>
             </li>;
           })}
-        </ul>}
-        {excluded.length > 0 && <>
-          <p>Excluded folders remain outside capture. Manage exclusions in the headless CLI.</p>
-          <ul className="activity-exclusions">{excluded.map(route => <li key={route.path}><code>{route.path}</code></li>)}</ul>
-        </>}
+        </ul>
       </details>}
     </div>
   </section>;
@@ -547,39 +576,59 @@ function AssistantConnection({ status, busy, perform, provider }: SettingsProps 
   </section>;
 }
 
-function ActivitySettings({ status, busy, perform, projects, projectsError, hidden, initialReview, library, recoverySelected,
-  recoveryBusy, onRecoveryBusy, onSelectRecovery }: SettingsProps & {
+function ActivitySettings({ status, busy, perform, projects, projectsError, hidden, initialReview, library, section,
+  onRecoveryBusy, onSelectSection, onImported }: SettingsProps & {
   projects?: Project[];
   projectsError: string;
   hidden: boolean;
   initialReview: boolean;
   library?: LibraryRecoveryContext;
-  recoverySelected: boolean;
-  recoveryBusy: boolean;
+  section: SettingsSection;
   onRecoveryBusy: (busy: boolean) => void;
-  onSelectRecovery: (selected: boolean) => void;
+  onSelectSection: (section: SettingsSection) => void;
+  onImported: () => void;
 }) {
+  const label = (id: string) => projectName(id, projects ?? [], status.routes);
+  const scroll = useRef<HTMLDivElement>(null);
+  const entries = [
+    { key: "projects", title: "Project recording", icon: FolderOpen },
+    { key: "workspace", title: "Workspace connection", icon: Cloud },
+    { key: "integrations", title: "Assistant integrations", icon: Terminal },
+    { key: "recovery", title: library ? "Library & recovery" : "History archive", icon: ArchiveRestore },
+  ] as const;
   return <div className="history-settings" hidden={hidden} aria-label="Activity settings">
-    <div className="activity-settings-content">
-      {library && <nav className="activity-settings-nav" aria-label="Settings areas">
-        <button type="button" className="button button-outline" aria-pressed={!recoverySelected}
-          disabled={busy || recoveryBusy} onClick={() => onSelectRecovery(false)}>Connection &amp; recording</button>
-        <button type="button" className="button button-outline" aria-pressed={recoverySelected}
-          disabled={busy || recoveryBusy} onClick={() => onSelectRecovery(true)}>Library &amp; recovery</button>
-      </nav>}
-      <div hidden={recoverySelected && !!library}>
-        <header className="activity-settings-intro">
-          <h2>Recording and sync</h2>
-          <p>Choose what Trusticanum records and where it goes. Nothing is captured or uploaded until you opt in.</p>
-        </header>
-        <WorkspaceConnection status={status} busy={busy} perform={perform} visible={!hidden && !recoverySelected} />
-        <CaptureProjects status={status} busy={busy} perform={perform} projects={projects} projectsError={projectsError} initialReview={initialReview} />
-        <AssistantConnection provider="codex" status={status} busy={busy} perform={perform} />
-        <AssistantConnection provider="claude" status={status} busy={busy} perform={perform} />
-        <TranscriptImport status={status} busy={busy} onBusy={onRecoveryBusy} />
+    <nav className="activity-settings-nav" aria-label="Settings areas">
+      {entries.map(({ key, title, icon: Icon }) => <button key={key} type="button" aria-current={section === key ? "page" : undefined}
+        aria-controls={`activity-page-${key}`} disabled={busy} onClick={() => {
+          if (section !== key) { onSelectSection(key); scroll.current?.scrollTo(0, 0); }
+        }}>
+        <Icon aria-hidden="true" /> <span>{title}</span> <ChevronRight className="activity-nav-arrow" aria-hidden="true" />
+      </button>)}
+      <p>Nothing is recorded or uploaded until you opt in.</p>
+    </nav>
+    <div className="activity-settings-scroll" ref={scroll}>
+      <div className="activity-settings-content">
+        <div id="activity-page-projects" hidden={section !== "projects"}>
+          <CaptureProjects status={status} busy={busy} perform={perform} projects={projects} projectsError={projectsError} initialReview={initialReview} />
+          <HistoryExclusions status={status} busy={busy} perform={perform} onBusy={onRecoveryBusy} projectName={label} />
+        </div>
+        <div id="activity-page-workspace" hidden={section !== "workspace"}>
+          <WorkspaceConnection status={status} busy={busy} perform={perform} visible={!hidden && section === "workspace"} />
+        </div>
+        <div id="activity-page-integrations" hidden={section !== "integrations"}>
+          <AssistantConnection provider="codex" status={status} busy={busy} perform={perform} />
+          <AssistantConnection provider="claude" status={status} busy={busy} perform={perform} />
+          <TranscriptImport status={status} busy={busy} onBusy={onRecoveryBusy} />
+        </div>
+        <div id="activity-page-recovery" hidden={section !== "recovery"}>
+          {!hidden && section === "recovery" && <>
+            <HistoryArchive key={status.device_id} status={status} busy={busy} onBusy={onRecoveryBusy}
+              onImported={onImported} projectName={label} />
+            {library && <LibraryRecovery key={JSON.stringify([library.path, status.server_id, status.delivery])}
+              status={status} busy={busy} onBusy={onRecoveryBusy} library={library} />}
+          </>}
+        </div>
       </div>
-      {!hidden && recoverySelected && library && <LibraryRecovery key={JSON.stringify([library.path, status.server_id, status.delivery])}
-        status={status} busy={busy} onBusy={onRecoveryBusy} library={library} />}
     </div>
   </div>;
 }
@@ -593,6 +642,8 @@ const actionProgress: Record<SettingsJournalAction["action"], string> = {
   codex_install: "Installing Codex hooks…", codex_uninstall: "Removing Trusticanum hooks…",
   codex_off: "Disabling Codex capture…", codex_on: "Allowing Codex capture…",
   auto_on: "Enabling automatic sync…", auto_off: "Disabling automatic sync…",
+  exclude_folder: "Excluding the reviewed subfolder…", remove_exclusion: "Removing the folder exclusion…",
+  open_workspace: "Opening the paired workspace in your browser…",
 };
 const actionDone: Record<SettingsJournalAction["action"], string> = {
   connect: "Workspace connected.", sync: "Sync finished.", pause: "Capture paused. History and workspace sync remain available.",
@@ -605,6 +656,9 @@ const actionDone: Record<SettingsJournalAction["action"], string> = {
   codex_install: "Hooks installed. Restart Codex and review them in /hooks.", codex_uninstall: "Trusticanum hooks removed.",
   codex_off: "Codex capture disabled.", codex_on: "Codex capture allowed. Trust the installed hooks in Codex if prompted.",
   auto_on: "Automatic sync enabled.", auto_off: "Automatic sync disabled. You can still sync manually.",
+  exclude_folder: "Folder excluded from future recording. Existing activity is unchanged.",
+  remove_exclusion: "Folder exclusion removed. Recording follows the parent project’s current settings.",
+  open_workspace: "Workspace address opened in your browser. Sign in there if prompted.",
 };
 
 interface ListState { scope: string; page?: TimelinePage; loading: boolean; error?: string }
@@ -626,6 +680,7 @@ function DateFilter({ applied, onApply }: { applied: Dates; onApply: (range: Dat
     <summary><CalendarDays aria-hidden="true" /> Date range
       {(applied.since || applied.through) && <span>{applied.since && applied.through
         ? `${applied.since} – ${applied.through}` : applied.since ? `From ${applied.since}` : `Through ${applied.through}`}</span>}
+      <ChevronDown className="history-date-arrow" aria-hidden="true" />
     </summary>
     <form onSubmit={event => {
       event.preventDefault();
@@ -649,12 +704,13 @@ function DateFilter({ applied, onApply }: { applied: Dates; onApply: (range: Dat
   </details>;
 }
 
-export function HistoryDialog({ onClose, initialSettings = false, focusSection, initialScope, library }: {
+export function HistoryDialog({ onClose, initialSettings = false, focusSection, initialScope, library, returnLabel = "Workspace" }: {
   onClose: () => void;
   initialSettings?: boolean;
   focusSection?: SettingsSection;
   initialScope?: HistoryScope;
   library?: LibraryRecoveryContext;
+  returnLabel?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -671,7 +727,7 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
   useEffect(() => {
     if (ready && initialSettings && focusSection) {
       const heading = dialog.current?.querySelector<HTMLElement>(
-        focusSection === "recovery" ? "#library-recovery-heading" : `#activity-${focusSection}-heading`,
+        `#${headingId(focusSection)}`,
       );
       heading?.focus({ preventScroll: true });
       heading?.closest("section")?.scrollIntoView({ block: "nearest" });
@@ -683,7 +739,7 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
   const [actionError, setActionError] = useState("");
   const [settings, setSettings] = useState(initialSettings);
   const [recall, setRecall] = useState(false);
-  const [recoverySelected, setRecoverySelected] = useState(focusSection === "recovery");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(focusSection ?? "projects");
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [projects, setProjects] = useState<Project[]>();
   const [projectsError, setProjectsError] = useState("");
@@ -824,8 +880,15 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
     setActionError("");
     setNotice("");
     try {
+      if (action.action === "open_workspace") {
+        await historyClient.openWorkspace(action.serverId, action.origin);
+        if (life.current) setNotice(actionDone.open_workspace);
+        return true;
+      }
       const next = action.action === "pair_confirm"
         ? await historyClient.pairConfirm(action.review, action.code, action.browseOnly)
+        : action.action === "exclude_folder" ? await historyClient.excludeFolder(action.review)
+        : action.action === "remove_exclusion" ? await historyClient.removeExclusion(action.path, action.deviceId)
         : await historyClient.action(action);
       if (!life.current) return false;
       acceptStatus(next, action.action === "sync");
@@ -894,6 +957,7 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
         : "Codex not recording";
   const captureObserved = captureState.endsWith("activity observed");
   const displayed = visible?.page?.events;
+  const runs = useMemo(() => displayed ? activityRuns(displayed) : [], [displayed]);
   const labelFor = (id: string) => initialScope?.id === id ? initialScope.label : projectName(id, projects ?? [], status?.routes ?? []);
   const scopedIds = [...new Set([...(project ? [project] : []), ...(status?.projects ?? [])])];
   const showEmpty = status?.events === 0 && !project;
@@ -903,12 +967,12 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
     const trigger = document.activeElement;
     setNotice("");
     setSettings(true);
-    if (section) setRecoverySelected(section === "recovery");
+    if (section) setSettingsSection(section);
     setProjectsRefresh(value => value + 1);
     requestAnimationFrame(() => {
       if (!dialog.current?.open || (document.activeElement !== trigger && document.activeElement !== document.body)) return;
       const target = section && dialog.current?.querySelector<HTMLElement>(
-        section === "recovery" ? "#library-recovery-heading" : `#activity-${section}-heading`,
+        `#${headingId(section)}`,
       );
       if (target) {
         target.focus({ preventScroll: true });
@@ -921,9 +985,12 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
     onCancel={event => { if (recoveryBusy) event.preventDefault(); }}>
     <div className="history-frame">
       <header className="history-topline">
-        <div className="history-title-icon">{settings ? <Settings2 aria-hidden="true" /> : <History aria-hidden="true" />}</div>
+        <button type="button" className="history-return" aria-label={`Back to ${returnLabel}`}
+          title={`Back to ${returnLabel}`} disabled={recoveryBusy}
+          onClick={() => dialog.current?.close()}>
+          <ArrowLeft aria-hidden="true" /><span>{returnLabel}</span>
+        </button>
         <div className="history-title">
-          <p className="history-eyebrow">Trusticanum · Activity</p>
           <h1 id="history-title" tabIndex={-1} ref={title}>{settings ? "Activity settings" : "History"}</h1>
         </div>
         <div className="history-top-actions">
@@ -943,9 +1010,6 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
             {settings ? initialSettings ? <History aria-hidden="true" /> : <ArrowLeft aria-hidden="true" /> : <Settings2 aria-hidden="true" />}
             <span>{settings ? historyLabel : "Settings"}</span>
           </button>}
-          <button type="button" className="history-close icon-btn" aria-label={settings ? "Close activity settings" : "Close History"}
-            title={settings ? "Close activity settings" : "Close History"} disabled={recoveryBusy}
-            onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
         </div>
       </header>
 
@@ -971,6 +1035,7 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
           {status.capture_gaps > 0 && <Badge tone="caution">{status.capture_gaps.toLocaleString()} capture {status.capture_gaps === 1 ? "gap" : "gaps"}</Badge>}
         </div>
         <div className="history-state-actions">
+          {!settings && <OpenInBrowser status={status} busy={waiting} perform={perform} />}
           {connected && !status.browse_only && <button type="button" className="button button-outline" disabled={waiting} onClick={() => void perform({ action: "sync" })}>
             <RefreshCw aria-hidden="true" /> Sync now
           </button>}
@@ -999,8 +1064,9 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
           <p role="status">{statusError ? "Use Refresh to try again." : "Reading activity on this device."}</p>
         </Empty> : <>
           <ActivitySettings status={status} busy={waiting} perform={perform} projects={projects} projectsError={projectsError} hidden={!settings}
-            initialReview={focusSection === "projects"} library={library} recoverySelected={recoverySelected}
-            recoveryBusy={recoveryBusy} onRecoveryBusy={setRecoveryBusy} onSelectRecovery={setRecoverySelected} />
+            initialReview={focusSection === "projects"} library={library} section={settingsSection}
+            onRecoveryBusy={setRecoveryBusy} onSelectSection={setSettingsSection}
+            onImported={() => { void refresh(); }} />
           {!settings && showEmpty && <FirstActivity status={status} busy={waiting} showSettings={showSettings} />}
           <div className="history-split" data-detail={!!active} hidden={settings || showEmpty}>
               <section className="history-timeline" aria-label="Timeline">
@@ -1036,8 +1102,11 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
                   {visible?.error && <div className="history-inline-alert" role="alert"><p>{visible.error}</p>
                     <button type="button" className="button button-outline" onClick={() => setGeneration(value => value + 1)}>Retry timeline</button>
                   </div>}
-                  {displayed?.length ? <ol className="history-event-list">
-                    {displayed.map(row => <li key={row.event_id}>
+                  {runs.length ? runs.map(group => <section key={group.events[0].event_id}
+                    className="history-day-group" aria-label={group.label}>
+                    <h3 className="history-day"><CalendarDays aria-hidden="true" /> {group.label}</h3>
+                    <ol className="history-event-list">
+                    {group.events.map(row => <li key={row.event_id}>
                       <button type="button" className="history-event" data-selected={selectedId === row.event_id}
                         aria-current={selectedId === row.event_id ? "true" : undefined} onClick={event => {
                           lastRow.current = event.currentTarget;
@@ -1058,9 +1127,11 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
                         </span>
                       </button>
                     </li>)}
-                  </ol> : !visible?.loading && displayed && <div className="history-list-empty">
+                    </ol>
+                  </section>) : !visible?.loading && displayed && <div className="history-list-empty">
                     <p><strong>{query || dates.since || dates.through ? "No matching activity."
                       : project ? "No activity recorded in this scope yet." : "No recorded activity."}</strong></p>
+                    {(query || dates.since || dates.through) && <p>Try a shorter phrase or a wider date range.</p>}
                   </div>}
                   {visible?.page?.next_before != null && <div className="history-more">
                     <button type="button" className="button button-outline" disabled={visible.loading} onClick={() => void more()}>
@@ -1084,7 +1155,7 @@ export function HistoryDialog({ onClose, initialSettings = false, focusSection, 
       </footer>
     </div>
   </dialog>
-  {recall && <EvidenceBrowser initialQuery={queryInput} online={status?.browse_only}
+  {recall && <EvidenceBrowser initialQuery={queryInput} online={status?.browse_only} returnLabel="History"
     scope={project ? { id: project, label: labelFor(project) } : undefined}
     onClose={() => { setRecall(false); void refresh(); }} />}
   </>;

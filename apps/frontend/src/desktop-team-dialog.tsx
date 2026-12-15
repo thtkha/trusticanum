@@ -1,13 +1,18 @@
-import { UsersRound, X } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { lazy, Suspense, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createDesktopTeamClient } from "./desktop-team-client";
+import { DesktopTeamSignIn } from "./desktop-team-sign-in";
 import "./team.css";
 
 const TeamPanel = lazy(async () => ({ default: (await import("./team-panel")).TeamPanel }));
 
-export function DesktopTeamDialog({ onClose }: { onClose: () => void }) {
+export function DesktopTeamDialog({ returnLabel, onClose, showSignIn }: {
+  returnLabel: string; onClose: () => void; showSignIn: boolean;
+}) {
   const [api] = useState(createDesktopTeamClient);
   const [confirm, setConfirm] = useState(false);
+  const [signIn, setSignIn] = useState(showSignIn);
+  const [origin, setOrigin] = useState("");
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const stay = useRef<HTMLButtonElement>(null);
@@ -70,15 +75,18 @@ export function DesktopTeamDialog({ onClose }: { onClose: () => void }) {
     }}>
     <div className="team-dialog-frame">
       <header className="history-topline">
-        <div className="history-title-icon"><UsersRound aria-hidden="true" /></div>
-        <div className="history-title">
-          <div className="history-eyebrow">Team work</div>
-          <h1 id={id} ref={title} tabIndex={-1}>Shared</h1>
-        </div>
-        <button type="button" className="icon-btn history-close" ref={close} disabled={confirm}
-          aria-label="Close Shared" title="Close Shared" onClick={requestClose}>
-          <X aria-hidden="true" />
+        <button type="button" className="history-return" ref={close} disabled={confirm}
+          aria-label={`Back to ${returnLabel}`} title={`Back to ${returnLabel}`} onClick={requestClose}>
+          <ArrowLeft aria-hidden="true" /><span>{returnLabel}</span>
         </button>
+        <div className="history-title"><h1 id={id} ref={title} tabIndex={-1}>Shared</h1></div>
+        <div className="history-top-actions">
+          <button type="button" className="button button-outline" disabled={confirm}
+            aria-expanded={signIn} aria-controls={signIn ? id + "-sign-in" : undefined}
+            onClick={() => setSignIn(value => !value)}>
+            <ExternalLink aria-hidden="true" /> {signIn ? "Hide web sign-in" : "Sign in on the web"}
+          </button>
+        </div>
       </header>
       {confirm && <section className="team-dismiss" aria-labelledby={id + "-discard"}>
         <h2 id={id + "-discard"}>Close and discard the draft?</h2>
@@ -89,8 +97,9 @@ export function DesktopTeamDialog({ onClose }: { onClose: () => void }) {
         </div>
       </section>}
       <div className="team-dialog-body" inert={confirm}>
+        {signIn && <DesktopTeamSignIn id={id + "-sign-in"} onOpened={setOrigin} />}
         <Suspense fallback={<p className="team-panel team-muted" role="status">Opening Shared…</p>}>
-          <TeamPanel api={api} onDirtyChange={reportDirty} />
+          <TeamPanel api={api} device={{ origin, setOrigin }} onDirtyChange={reportDirty} />
         </Suspense>
       </div>
     </div>

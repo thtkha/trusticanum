@@ -7,6 +7,15 @@ an additional AI service for search.
 
 ## Start with an approved project
 
+In the AppImage, open the project and choose **Overview → Activity → Record activity…**. Review the
+folder and destination before enabling it. For Codex or Claude Code, use
+**History → Settings → Assistant integrations**, then **Set up Codex** or
+**Set up Claude Code** and **Install and allow**. The packaged helper works
+with the desktop closed. Review hook trust in the assistant itself; neither
+installation nor folder approval trusts hooks for you.
+
+On a headless client:
+
 ```sh
 trusticanum add /absolute/path/to/payments
 trusticanum integrate claude          # shows the settings and scope before installing
@@ -57,6 +66,15 @@ when you need separately measured streams and process status.
 Wait until the session file is complete. Select a single local JSON Lines file:
 a Codex rollout or a Claude Code session. You do not need to turn on any
 assistant hooks to import it.
+
+On desktop, go to **History → Settings → Assistant integrations → Import an
+earlier session**. Pick the assistant and the approved folder, then **Choose
+transcript to review…**. Select **Import on this device** after reviewing the
+scope. To queue a copy on an existing writable owner connection, select the
+option to also send the session before reviewing, then choose **Import and
+send**. This does not publish to a shared project.
+
+On a headless client:
 
 ```sh
 # Read-only review of the selected file, project, date range and import count.

@@ -3,7 +3,8 @@
 services:
   server:
     environment:
-      TRUSTICANUM_WEB_ORIGIN: "https://127.0.0.1:${TRUSTICANUM_PORT:-18443}"
+      TRUSTICANUM_WEB_ORIGIN: "${TRUSTICANUM_WEB_ORIGIN:-https://127.0.0.1:${TRUSTICANUM_PORT:-18443}}"
+      TRUSTICANUM_SERVE_WEB: "true"
     volumes:
       - type: bind
         source: "${TRUSTICANUM_WEB_DIR:?Set the absolute path of the verified team web site directory}"

@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     Event, Evidence, Header, Journal, Kind, MAX_STREAM_BYTES, Receipt, Source, StreamState, insert,
@@ -15,6 +15,15 @@ pub struct Route {
     pub path: PathBuf,
     /// None means this subtree is excluded, even under an approved root.
     pub project_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExclusionReview {
+    pub device_id: String,
+    pub path: PathBuf,
+    pub project_folder: PathBuf,
+    pub project_id: String,
 }
 
 pub enum Origin {
@@ -342,7 +351,7 @@ impl Journal {
     }
 
     /// Revoke the stored permission itself, even when its old directory now
-    /// points elsewhere. The GUI cannot remove a privacy exclusion this way.
+    /// points elsewhere. This never removes a privacy exclusion.
     pub fn revoke_approval(&mut self, path: &Path, project: Option<&str>) -> Result<bool> {
         let tx = self
             .db
@@ -363,6 +372,54 @@ impl Journal {
             "UPDATE device SET paused=?1, policy_revision=policy_revision+1 WHERE paused!=?1",
             [paused],
         )?;
+        Ok(())
+    }
+
+    /// Preview only a specific subdirectory of one currently approved project.
+    /// Directory aliases are resolved before presenting the scope to the user.
+    pub fn preview_exclusion(&self, directory: &Path) -> Result<ExclusionReview> {
+        super::ensure_workspace(&self.db, &self.workspace_id)?;
+        let path = exclusion_path(directory)?;
+        exclusion_review(&self.db, &self.device_id, path)
+    }
+
+    /// Revalidate the exact approved project and path under the write lock.
+    /// Unlike unscoped unlink, remove_exclusion below cannot remove an approval.
+    pub fn apply_exclusion(&mut self, review: &ExclusionReview) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::ensure_workspace(&tx, &self.workspace_id)?;
+        let path = exclusion_path(&review.path)?;
+        ensure!(
+            review == &exclusion_review(&tx, &self.device_id, path)?,
+            "The reviewed folder or project changed. Choose the folder again."
+        );
+        Self::add_route(&tx, &review.path, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove one reviewed deny rule, even if the directory no longer exists.
+    /// Never follow a symlink during removal or change any other rule.
+    pub fn remove_exclusion(&mut self, path: &Path, device: &str) -> Result<()> {
+        ensure!(
+            path.is_absolute() && device == self.device_id,
+            "The activity device changed. Refresh and review the exclusion again."
+        );
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::ensure_workspace(&tx, &self.workspace_id)?;
+        ensure!(
+            tx.execute(
+                "DELETE FROM routes WHERE path=?1 AND project_id IS NULL",
+                [path_text(path)?],
+            )? == 1,
+            "That folder is no longer excluded. Refresh to see the current permissions."
+        );
+        tx.execute("UPDATE device SET policy_revision=policy_revision+1", [])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -659,6 +716,38 @@ impl Journal {
     }
 }
 
+fn exclusion_path(path: &Path) -> Result<PathBuf> {
+    ensure!(path.is_absolute(), "Choose an absolute folder path");
+    let path = path.canonicalize().context("Open the selected folder")?;
+    ensure!(path.is_dir(), "Choose a directory, not a file");
+    path_text(&path)?;
+    Ok(path)
+}
+
+fn exclusion_review(db: &Connection, device: &str, path: PathBuf) -> Result<ExclusionReview> {
+    let mut approval = None;
+    for route in routes(db)? {
+        if path.starts_with(&route.path) {
+            let project_id = route
+                .project_id
+                .context("This folder is already excluded")?;
+            ensure!(
+                path != route.path && approval.is_none(),
+                "Choose a subfolder inside one approved project"
+            );
+            approval = Some((route.path, project_id));
+        }
+    }
+    let (project_folder, project_id) =
+        approval.context("Choose a subfolder of a project already approved for recording")?;
+    Ok(ExclusionReview {
+        device_id: device.to_owned(),
+        path,
+        project_folder,
+        project_id,
+    })
+}
+
 pub(super) fn approved_route(db: &Connection, cwd: &Path) -> Result<String> {
     let mut project_id = None;
     for route in routes(db)? {
@@ -680,6 +769,87 @@ pub(super) fn approved_route(db: &Connection, cwd: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewed_exclusions_pin_the_approved_parent_and_block_inflight_results() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let root = temporary.path().join("project");
+        let hidden = root.join("private");
+        let nested = hidden.join("deeper");
+        std::fs::create_dir_all(&nested)?;
+        let root = root.canonicalize()?;
+        let hidden = hidden.canonicalize()?;
+        let nested = nested.canonicalize()?;
+        let mut journal = Journal::init(&temporary.path().join("journal"), "product", vec![])?;
+        assert!(journal.preview_exclusion(&hidden).is_err());
+        journal.link(&root, Some("first"))?;
+        assert!(journal.preview_exclusion(&root).is_err());
+        let old = journal.preview_exclusion(&hidden)?;
+        journal.unlink(&root)?;
+        journal.link(&root, Some("second"))?;
+        assert!(journal.apply_exclusion(&old).is_err());
+        assert_eq!(journal.route(&nested)?, "second");
+        let started = journal.prepare(
+            &nested,
+            Origin::Run,
+            "session".to_owned(),
+            None,
+            &["test-command".to_owned()],
+        )?;
+        let review = journal.preview_exclusion(&hidden)?;
+        assert_eq!(review.project_folder, root);
+        assert_eq!(review.project_id, "second");
+        journal.apply_exclusion(&review)?;
+        assert!(journal.route(&nested).is_err());
+        assert!(journal.preview_exclusion(&nested).is_err());
+        assert!(
+            journal
+                .finish(
+                    started,
+                    Evidence {
+                        exit_code: Some(0),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(journal.status()?.events, 0);
+        assert_eq!(journal.route(&root)?, "second");
+        assert!(journal.remove_exclusion(&root, &review.device_id).is_err());
+        assert!(
+            journal
+                .remove_exclusion(&hidden, "different device")
+                .is_err()
+        );
+        journal.remove_exclusion(&hidden, &review.device_id)?;
+        assert_eq!(journal.route(&nested)?, "second");
+        assert!(
+            journal
+                .remove_exclusion(&hidden, &review.device_id)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changing_a_selected_folder_to_a_symlink_cannot_change_the_reviewed_scope() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let temporary = tempfile::tempdir()?;
+        let project = temporary.path().join("project");
+        let inner = project.join("selected");
+        let redirect = project.join("other");
+        std::fs::create_dir_all(&inner)?;
+        std::fs::create_dir(&redirect)?;
+        let mut journal = Journal::init(&temporary.path().join("journal"), "product", vec![])?;
+        journal.link(&project, Some("product"))?;
+        let review = journal.preview_exclusion(&inner)?;
+        std::fs::rename(&inner, project.join("moved"))?;
+        symlink(&redirect, &inner)?;
+        assert!(journal.apply_exclusion(&review).is_err());
+        assert_eq!(journal.route(&redirect.canonicalize()?)?, "product");
+        Ok(())
+    }
 
     #[test]
     fn masks_overlapping_literals_at_the_retained_utf8_tail_boundary() {

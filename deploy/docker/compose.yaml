@@ -1,7 +1,7 @@
 name: trusticanum
 services:
   server:
-    image: trusticanum-headless:1.0.0-rc.3
+    image: trusticanum-headless:1.0.0-rc.5
     pull_policy: never
     restart: unless-stopped
     init: true

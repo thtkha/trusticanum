@@ -1,4 +1,5 @@
-import { X } from "lucide-react";
+import { Hash, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { formulaKey, MathExpression, MathResults, useMarkdownMath, type Formula } from "./markdown-math";
 import "./markdown-preview.css";
@@ -17,7 +18,9 @@ export function parsePdfCitation(target: string): PdfCitation | undefined {
 type FollowCitation = (citation: PdfCitation) => void;
 type ReplaceText = (start: number, end: number, text: string) => void;
 type SourceText = { text: string; start: number };
+type OutlineEntry = { line: number; level: number; title: string };
 type PreviewActions = {
+  headings: OutlineEntry[];
   follow: FollowCitation; replace?: ReplaceText; remove?: (start: number) => void;
   math: (latex: string, display: boolean, source: string) => ReactNode; focusedStart?: number;
 };
@@ -281,7 +284,7 @@ function renderBlocks(lines: SourceText[], actions: PreviewActions, addSourceLin
         if (close && close[1].startsWith(fence[1]) && !close[2].trim()) break;
         index += 1;
       }
-      block = <pre><code>{lines.slice(contentStart, index).map(item => item.text).join("\n")}</code></pre>;
+      block = <pre tabIndex={0}><code>{lines.slice(contentStart, index).map(item => item.text).join("\n")}</code></pre>;
       if (index < lines.length) index += 1;
     } else if (mathEnd > start) {
       const source = lines.slice(start, mathEnd + 1).map(item => item.text).join("\n");
@@ -292,7 +295,9 @@ function renderBlocks(lines: SourceText[], actions: PreviewActions, addSourceLin
       const Heading = (["h1", "h2", "h3", "h4", "h5", "h6"] as const)[heading[1].length - 1];
       const start = heading.indices![2][0];
       const length = /\s+#+\s*$/.exec(line.slice(start))?.index ?? line.length - start;
-      block = <Heading>{format(part(source, start, start + length))}</Heading>;
+      const title = part(source, start, start + length);
+      if (addSourceLines && title.text.trim()) actions.headings.push({ line: index, level: heading[1].length, title: title.text });
+      block = <Heading>{format(title)}</Heading>;
     } else if (rulePattern.test(line)) {
       block = <hr />;
     } else if (quotePattern.test(line)) {
@@ -330,11 +335,12 @@ function renderBlocks(lines: SourceText[], actions: PreviewActions, addSourceLin
         rows.push(<tr key={index}>{columns.map((_, column) => <td key={column}>{cells[column] && format(cells[column], false)}</td>)}</tr>);
         index += 1;
       }
-      block = <div className="markdown-table"><table>
+      block = <div className="markdown-table" tabIndex={0}><table>
         <thead><tr>{columns.map((column, i) => <th scope="col" key={i}>{format(column, false)}</th>)}</tr></thead>
         <tbody>{rows}</tbody>
       </table></div>;
     } else if (subheading) {
+      if (addSourceLines) actions.headings.push({ line: start + 1, level: subheading[1][0] === "=" ? 1 : 2, title: source.text });
       index += 1;
       block = subheading[1][0] === "=" ? <h1>{format(source)}</h1> : <h2>{format(source)}</h2>;
     } else {
@@ -350,8 +356,9 @@ function renderBlocks(lines: SourceText[], actions: PreviewActions, addSourceLin
   return blocks;
 }
 
-export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCitation }: {
+export function MarkdownPreview({ text, line, outlineTarget, onCitation, onReplace, onRemoveCitation }: {
   text: string;
+  outlineTarget: HTMLDivElement | null;
   line?: number;
   onCitation: FollowCitation;
   onReplace?: ReplaceText;
@@ -359,7 +366,8 @@ export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCit
 }) {
   const preview = useRef<HTMLDivElement>(null);
   const [focusedStart, setFocusedStart] = useState<number>();
-  const { blocks, request } = useMemo(() => {
+  const [currentHeading, setCurrentHeading] = useState<number>();
+  const { blocks, request, headings } = useMemo(() => {
     let start = 0;
     const lines = text.split("\n").map(line => {
       const source = { start, text: line.endsWith("\r") ? line.slice(0, -1) : line };
@@ -368,7 +376,7 @@ export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCit
     });
     const formulas = new Map<string, Formula>();
     const actions: PreviewActions = {
-      follow: onCitation, replace: onReplace, remove: onRemoveCitation, focusedStart,
+      headings: [], follow: onCitation, replace: onReplace, remove: onRemoveCitation, focusedStart,
       math: (latex, display, source) => {
         const formula = { latex: latex.trim(), display };
         formulas.set(formulaKey(formula), formula);
@@ -382,7 +390,7 @@ export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCit
         {renderParagraph([{ text: "", start: text.length }], actions)}
       </div>);
     }
-    return { blocks: visible, request: JSON.stringify([...formulas.values()]) };
+    return { blocks: visible, headings: actions.headings, request: JSON.stringify([...formulas.values()]) };
   }, [text, onCitation, onReplace, onRemoveCitation, focusedStart]);
   const math = useMarkdownMath(request);
 
@@ -395,7 +403,34 @@ export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCit
     if (block) preview.current.scrollTop = (block as HTMLElement).offsetTop - 16;
   }, [line]);
 
-  return <div ref={preview} className="markdown-preview" role="region" aria-label="Markdown preview" tabIndex={0}
+  useEffect(() => {
+    const pane = preview.current;
+    if (!pane || !outlineTarget || headings.length < 2) return;
+    const lines = new Set(headings.map(entry => entry.line));
+    const targets = Array.from(pane.children).filter((block): block is HTMLElement =>
+      block instanceof HTMLElement && lines.has(Number(block.dataset.sourceStart)));
+    if (!targets.length) return;
+    function followViewport() {
+      if (!pane?.clientHeight) return;
+      // Use the nearest preceding heading. Read only logarithmically many
+      // offsets on scroll, even when a long note contains hundreds of sections.
+      let low = 0, high = targets.length;
+      while (low + 1 < high) {
+        const mid = Math.floor((high + low) / 2);
+        if (targets[mid].offsetTop <= pane.scrollTop + 26) low = mid;
+        else high = mid;
+      }
+      setCurrentHeading(Number(targets[low].dataset.sourceStart));
+    }
+    const observer = new ResizeObserver(followViewport);
+    observer.observe(pane);
+    observer.observe(targets[0]);
+    pane.addEventListener("scroll", followViewport);
+    followViewport();
+    return () => { observer.disconnect(); pane.removeEventListener("scroll", followViewport); };
+  }, [headings, outlineTarget]);
+
+  return <><div ref={preview} className="markdown-preview" role="region" aria-label="Markdown preview" tabIndex={0}
     onFocusCapture={event => {
       const start = (event.target as HTMLElement).dataset.editStart;
       setFocusedStart(start === undefined ? undefined : Number(start));
@@ -404,5 +439,18 @@ export function MarkdownPreview({ text, line, onCitation, onReplace, onRemoveCit
       if (!event.currentTarget.contains(event.relatedTarget)) setFocusedStart(undefined);
     }}>
     <MathResults.Provider value={math}>{blocks}</MathResults.Provider>
-  </div>;
+  </div>
+    {outlineTarget && headings.length > 1 && createPortal(
+      <nav className="note-outline" aria-label="On this page">
+        <h3>On this page</h3>
+        <div>{headings.map(entry => <button key={entry.line} type="button" title={entry.title}
+          aria-current={entry.line === currentHeading ? "location" : undefined} data-level={entry.level} onClick={() => {
+            const pane = preview.current;
+            const target = pane?.querySelector<HTMLElement>(`[data-source-start="${entry.line}"]`);
+            if (!pane || !target) return;
+            pane.focus({ preventScroll: true });
+            pane.scrollTop = Math.max(0, target.offsetTop - 20);
+          }}><Hash aria-hidden />{entry.title}</button>)}</div>
+      </nav>, outlineTarget)}
+  </>;
 }

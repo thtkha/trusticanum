@@ -227,8 +227,8 @@ export function evidenceClient(server: string | null) {
       request<EvidenceSet>({ action: "browse", project, category: category || null, offset }),
     find: (project: string, query: string, category: Category, mode: Mode) =>
       request<EvidenceSet>({ action: "find", project: project || null, query, mode, category: category || null, limit: 20 }),
-    timeline: (project: string, filters: TimelineFilters, cursor: string | null) =>
-      request<TimelinePage>({ action: "timeline", project: project || null, ...filters, cursor, limit: 20 }),
+    timeline: (project: string, filters: TimelineFilters, cursor: string | null, limit = 20) =>
+      request<TimelinePage>({ action: "timeline", project: project || null, ...filters, cursor, limit }),
     resume: (project: string, cursor: string | null) =>
       request<ResumePage>({ action: "resume", project, cursor }),
     review: (project: string | null, range: ReviewRange, cursor: string | null) =>

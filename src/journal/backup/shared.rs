@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Dir, Journal, MAX_ARCHIVE, Manifest, Measured, Object, State, has_table, lower_hex};
@@ -117,9 +117,13 @@ pub(super) fn stage(journal: &Journal, staged: &Dir, state: &State) -> Result<Ob
 /// transaction itself is scratch space until every backup payload is checked.
 /// Standalone verification uses temporary disk-backed SQLite, not memory
 /// proportional to archive size.
-pub(super) fn verify(source: &Dir, manifest: &Manifest, target: Option<&Connection>) -> Result<()> {
+pub(super) fn verify(
+    source: &Dir,
+    manifest: &Manifest,
+    target: Option<&Connection>,
+) -> Result<u64> {
     let Some(object) = &manifest.team else {
-        return Ok(());
+        return Ok(0);
     };
     let through = manifest
         .state
@@ -129,16 +133,49 @@ pub(super) fn verify(source: &Dir, manifest: &Manifest, target: Option<&Connecti
         setup_team_history(target)?;
         return verify_with(source, manifest, object, through, target);
     }
-    if through == 0 {
+    if through == 0 && manifest.accounts.is_none() {
         // Check the required zero-byte object even on a personal workspace.
         verify_file(source, object, &mut |_| Ok(()))?;
-        return Ok(());
+        return Ok(0);
     }
-    let stage = tempfile::tempdir()?;
-    let mut database = Connection::open(stage.path().join("team-verification.sqlite"))?;
-    let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    setup_team_history(&tx)?;
-    verify_with(source, manifest, object, through, &tx)
+    use super::VerificationUnavailable;
+    let mut scratch = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        scratch.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let stage = scratch
+        .prefix("trusticanum-verify-")
+        .tempdir()
+        .context(VerificationUnavailable)?;
+    let mut database = Connection::open(stage.path().join("team-verification.sqlite"))
+        .context(VerificationUnavailable)?;
+    let tx = database
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .context(VerificationUnavailable)?;
+    setup_team_history(&tx).context(VerificationUnavailable)?;
+    verify_with(source, manifest, object, through, &tx).map_err(|error| {
+        use rusqlite::ErrorCode;
+        // Only classify resource errors from the scratch SQLite database.
+        // Payload I/O, digest, semantic and constraint failures still fail closed.
+        if matches!(
+            error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(|e| e.sqlite_error_code()),
+            Some(
+                ErrorCode::DiskFull
+                    | ErrorCode::CannotOpen
+                    | ErrorCode::OutOfMemory
+                    | ErrorCode::SystemIoFailure
+                    | ErrorCode::ReadOnly
+            )
+        ) {
+            error.context(VerificationUnavailable)
+        } else {
+            error
+        }
+    })
 }
 
 fn verify_with(
@@ -147,7 +184,9 @@ fn verify_with(
     object: &Object,
     through: i64,
     db: &Connection,
-) -> Result<()> {
+) -> Result<u64> {
+    super::accounts::verify(source, manifest, db)?;
+    let mut personal_versions = 0u64;
     let mut seen = 0i64;
     verify_file(source, object, &mut |line| {
         let row: Version = serde_json::from_slice(line).context("Invalid shared history row")?;
@@ -160,6 +199,38 @@ fn verify_with(
             "Shared history contains a missing or out-of-order entry"
         );
         check_owner(&row.entry, &manifest.state)?;
+        let project = &row.entry.project_id;
+        if project.starts_with("private:") {
+            let owner = if manifest.accounts.is_some() {
+                db.query_row(
+                    "SELECT id FROM account_users WHERE personal_id=?1",
+                    [project],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            } else {
+                None
+            };
+            if let Some(user) = owner {
+                personal_versions += 1;
+                let expected = crate::journal::accounts::account_grant_id(
+                    &manifest.state.server_id,
+                    project,
+                    &user,
+                )?;
+                ensure!(
+                    row.entry.author.grant_id == expected,
+                    "Private notebook owner does not match the recorded author"
+                );
+            } else {
+                // Older operator-issued grants only allowed slug labels.
+                // Never reinterpret a private account record as a shared one.
+                ensure!(
+                    crate::journal::validate_id(&row.entry.author.member).is_ok(),
+                    "Private notebook has no directory owner"
+                );
+            }
+        }
         restore_entry(db, row.seq, &row.operation_id, &row.request_hash, row.entry)?;
         seen = row.seq;
         Ok(())
@@ -168,7 +239,7 @@ fn verify_with(
         seen == through,
         "Shared history does not cover its declared sequence"
     );
-    Ok(())
+    Ok(personal_versions)
 }
 
 fn verify_file(

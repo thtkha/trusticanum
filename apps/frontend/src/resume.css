@@ -1,10 +1,10 @@
 .resume-brief {
   display: grid;
   justify-items: start;
-  gap: 16px;
+  gap: 22px;
   max-width: 760px;
   margin: 0 auto;
-  padding: 18px 20px 24px;
+  padding: 20px 24px 32px;
 }
 .resume-intro {
   display: flex;
@@ -14,42 +14,41 @@
   gap: 9px;
   width: 100%;
 }
-.resume-intro h3 { display: flex; align-items: center; gap: 7px; font-size: 15px; }
+.resume-intro h3 { display: flex; align-items: center; gap: 7px; font-size: 17px; }
 .resume-intro h3 svg { width: 16px; height: 16px; color: var(--accent-deep); }
 .resume-intro p { margin-top: 5px; font-size: 13px; color: var(--muted); }
 .resume-intro button { font-size: 12px; }
-.resume-context { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 11px; color: var(--muted); }
+.resume-context { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 12px; color: var(--muted); }
 .resume-context > :first-child { color: var(--accent-deep); font-weight: 650; }
-.resume-section { display: grid; width: 100%; gap: 7px; }
-.resume-section h3 { font-size: 13px; }
-.resume-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; margin: 0; padding: 0; list-style: none; }
+.resume-section { display: grid; width: 100%; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.resume-section h3 { font-size: 15px; font-weight: 650; }
+.resume-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; }
 .resume-card {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 9px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
 .resume-meta, .resume-foot { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
-.resume-card small, .resume-comparison small { font-size: 11px; }
+.resume-card small, .resume-comparison small { font-size: 12px; }
 .resume-tag {
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 12px;
 }
 .resume-tag[data-tone="ok"] { color: var(--success); }
 .resume-tag[data-tone="danger"] { color: var(--error); background: var(--error-surface); border-color: var(--error-border); }
-.resume-card h4 { font-size: 14px; margin-block: 4px 2px; }
+.resume-card h4 { font-size: 15px; margin-block: 4px 2px; }
 .resume-citation {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   max-width: 100%;
-  padding: 2px 3px;
+  padding: 4px 0;
+  min-height: 28px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -60,7 +59,7 @@
 .resume-citation span { min-width: 0; }
 .resume-citation svg { flex: none; width: 14px; height: 14px; }
 .resume-citation:hover { background: var(--accent-wash); text-decoration: underline; }
-.resume-work, .resume-comparison { padding: 4px 8px; margin-top: 6px; border-inline-start: 2px solid var(--border); }
+.resume-work, .resume-comparison { padding: 7px 10px; margin-top: 8px; background: var(--panel); border-radius: 5px; }
 .resume-comparison small { display: block; margin-top: 2px; }
 .resume-work strong, .resume-foot, .resume-comparison, .resume-notes, .resume-coverage { font-size: 12px; }
 .resume-work ul, .resume-notes ul { margin-block: 3px 1px; padding-inline-start: 17px; }

@@ -463,8 +463,15 @@ fn write(
             "Operation ID already used for a different edit"
         );
         let entry = entry_in((key, raw), &grant.project_id)?;
+        // A verified browser account may change its display name between
+        // committing a write and retrieving its receipt. Preserve attribution
+        // at the time of writing, while comparing every immutable scope field.
+        let mut writer = grant.clone();
+        if writer.channel == super::Channel::Browser && writer.device == "web" {
+            writer.member.clone_from(&entry.author.member);
+        }
         ensure!(
-            &entry.author == grant,
+            entry.author == writer,
             "Operation already belongs to a different grant"
         );
         return Ok(Reply::Written {
@@ -640,7 +647,7 @@ fn page(
     })
 }
 
-pub(super) fn execute(db: &Connection, grant: &Grant, action: Action) -> Result<Reply> {
+pub(in crate::journal) fn execute(db: &Connection, grant: &Grant, action: Action) -> Result<Reply> {
     validate_grant(grant)?;
     let reply = match action {
         Action::Status => Reply::Status {

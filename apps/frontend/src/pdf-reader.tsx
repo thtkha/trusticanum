@@ -617,14 +617,14 @@ export function PdfReader({
   return <>
     <div className="reader-tools pdf-tools">
       <div className="page-controls">
-        <button type="button" className="icon-btn" aria-label="Previous page" disabled={!doc || requestedPage <= 1} onClick={() => jump(requestedPage - 1)}><ChevronLeft /></button>
+        <button type="button" className="icon-btn" aria-label="Previous page" title="Previous page" disabled={!doc || requestedPage <= 1} onClick={() => jump(requestedPage - 1)}><ChevronLeft /></button>
         <form className="page-form" onSubmit={event => { event.preventDefault(); jump(Number(pageInput)); }}>
           <label htmlFor={pageInputId}>Page</label>
           <input id={pageInputId} inputMode="numeric" value={pageInput} disabled={!doc}
             onChange={event => setPageInput(event.target.value)} onBlur={() => jump(pageInput.trim() ? Number(pageInput) : NaN)} />
           <span>of {doc?.proxy.numPages ?? "–"}</span>
         </form>
-        <button type="button" className="icon-btn" aria-label="Next page" disabled={!doc || requestedPage >= doc.proxy.numPages} onClick={() => jump(requestedPage + 1)}><ChevronRight /></button>
+        <button type="button" className="icon-btn" aria-label="Next page" title="Next page" disabled={!doc || requestedPage >= doc.proxy.numPages} onClick={() => jump(requestedPage + 1)}><ChevronRight /></button>
       </div>
       <div className="pdf-layout" role="group" aria-label="Page layout">
         {layoutControls.map(({ value, label, Icon }) =>

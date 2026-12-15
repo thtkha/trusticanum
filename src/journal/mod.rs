@@ -1,5 +1,6 @@
 //! Headless command history. This is separate from the document library: recording
 //! a result must not need a checkout, a desktop lock, an index or a model.
+pub mod accounts;
 pub mod activity;
 mod archive;
 mod arrivals;
@@ -25,8 +26,8 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use serde::Serialize;
 
-pub use archive::ImportReport;
-pub use capture::{Capture, Origin, Route};
+pub use archive::{ArchiveReview, ImportReport, review_archive_file, verify_archive};
+pub use capture::{Capture, ExclusionReview, Origin, Route};
 pub use codex::CodexObservation;
 pub use deletion::DeletionReview;
 pub(crate) use event::validate_id;
@@ -379,7 +380,10 @@ impl Journal {
     fn load(mut db: Connection, dir: PathBuf, writable: bool) -> Result<Self> {
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            matches!(version, 1 | 2),
+            matches!(version, 1 | 2)
+                || (version == 3
+                    && has_table(&db, "account_policy")?
+                    && has_table(&db, "account_links")?),
             "unsupported journal schema version: {version}"
         );
         let (workspace_id, device_id, names): (String, String, String) = db.query_row(

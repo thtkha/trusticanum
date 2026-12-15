@@ -1,6 +1,6 @@
 [package]
 name = "trusticanum"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.5"
 default-run = "trusticanum"
 edition = "2024"
 description = "Headless engineering journal, document library, search and MCP"
@@ -16,9 +16,10 @@ inference = ["meme/llama"]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 httparse = "1"
-lopdf = { version = "0.40", default-features = false }
+lopdf = { version = "0.48", default-features = false }
 meme = { version = "=1.0.0", default-features = false }
-quick-xml = { version = "0.40", features = ["serialize"] }
+openidconnect = { version = "4.1", default-features = false }
+quick-xml = { version = "0.42", features = ["serialize"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "termios"] }

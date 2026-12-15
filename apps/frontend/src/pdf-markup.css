@@ -15,7 +15,7 @@
   height: 100%;
   pointer-events: none;
 }
-.pdf-drawing-target { filter: drop-shadow(0 0 2px #783c23); }
+.pdf-drawing-target { filter: drop-shadow(0 0 2px var(--ring)); }
 .pdf-reader-scroll[data-markup-tool="select"] .pdf-note-mark { pointer-events: visiblePainted; cursor: help; }
 .pdf-reader-scroll[data-markup-tool]:not([data-markup-tool="select"]):not([data-markup-tool="highlight"]) .pdf-page {
   touch-action: none;

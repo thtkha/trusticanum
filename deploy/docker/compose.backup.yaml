@@ -1,0 +1,13 @@
+# Add only after enrolling this exact destination. A missing mount must not
+# silently redirect backups to a new local directory.
+services:
+  server:
+    environment:
+      TRUSTICANUM_BACKUP_ENABLED: "true"
+      TRUSTICANUM_BACKUP_INTERVAL: "${TRUSTICANUM_BACKUP_INTERVAL:-3600}"
+    volumes:
+      - type: bind
+        source: "${TRUSTICANUM_BACKUP_DIR:?Set a pre-existing, independent backup directory}"
+        target: /srv/trusticanum-backup
+        bind:
+          create_host_path: false

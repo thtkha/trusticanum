@@ -2,7 +2,7 @@
 //! upload source, restore destination, or filesystem path to open.
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::RwLockReadGuard;
+use std::sync::{Arc, Mutex, RwLockReadGuard};
 
 use anyhow::{Context, Result, ensure};
 use rusty_knowledge::journal::{
@@ -11,7 +11,8 @@ use rusty_knowledge::journal::{
 };
 use rusty_knowledge::portable::{self, LocalReview, Policy, Preview};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use super::{CommandResult, DesktopState, run_blocking, write_json};
 
@@ -32,6 +33,20 @@ pub(super) struct SavedLibrary {
 #[derive(Serialize)]
 pub(super) struct Restoration {
     library: SavedLibrary,
+    preview: Preview,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct LocalSnapshotSelection(Arc<Mutex<Option<SelectedSnapshot>>>);
+
+struct SelectedSnapshot {
+    path: PathBuf,
+    digest: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct SnapshotFile {
+    path: PathBuf,
     preview: Preview,
 }
 
@@ -186,35 +201,148 @@ pub(super) async fn recovery_restore(
     snapshot: String,
 ) -> CommandResult<Restoration> {
     run_blocking(move || {
-        let root = app.path().app_local_data_dir()?.join("recovered-libraries");
-        fs::create_dir_all(&root)?;
-        ensure!(
-            root.is_absolute() && root.canonicalize()? == root,
-            "Invalid recovery storage"
-        );
-        // Random, private, and not a child of either library. Download, verify
-        // and rebuild the copy before it can appear in the switcher.
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("recovery-").rand_bytes(16);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
-        let stage = builder.tempdir_in(root)?;
-        let copy = stage.path().join("library");
-        let preview = journal()?.recover_library(&server_id, &snapshot, &copy)?;
-        let _dir = stage.keep();
-        let library = app
-            .state::<DesktopState>()
-            .remember_copy(copy.clone(), snapshot)
-            .with_context(|| {
-                format!(
-                    "Verified copy retained at {} but not added to the switcher",
-                    copy.display()
-                )
-            })?;
-        Ok(Restoration { library, preview })
+        restore_copy(&app, &snapshot, |copy| {
+            journal()?.recover_library(&server_id, &snapshot, copy)
+        })
+    })
+    .await
+}
+
+fn restore_copy(
+    app: &AppHandle,
+    digest: &str,
+    build: impl FnOnce(&Path) -> Result<Preview>,
+) -> Result<Restoration> {
+    let root = app.path().app_local_data_dir()?.join("recovered-libraries");
+    fs::create_dir_all(&root)?;
+    ensure!(
+        root.is_absolute() && root.canonicalize()? == root,
+        "Invalid recovery storage"
+    );
+    // Random and private, with no path supplied by the WebView. Verify and
+    // rebuild the separate copy before it can appear in the switcher.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("recovery-").rand_bytes(16);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let stage = builder.tempdir_in(root)?;
+    let copy = stage.path().join("library");
+    let preview = build(&copy)?;
+    ensure!(
+        preview.content_sha256 == digest,
+        "The recovered library does not match the reviewed snapshot"
+    );
+    let _dir = stage.keep();
+    let library = app
+        .state::<DesktopState>()
+        .remember_copy(copy.clone(), digest.to_owned())
+        .with_context(|| {
+            format!(
+                "Verified copy retained at {} but not added to the switcher",
+                copy.display()
+            )
+        })?;
+    Ok(Restoration { library, preview })
+}
+
+#[tauri::command]
+pub(super) async fn recovery_export_local(
+    app: AppHandle,
+    window: WebviewWindow,
+    library_path: PathBuf,
+    policy: Policy,
+    reviewed_hash: String,
+) -> CommandResult<Option<SnapshotFile>> {
+    run_blocking(move || {
+        let dest = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Save a private library snapshot")
+            .set_file_name("trusticanum-library.tc")
+            .add_filter("Trusticanum library snapshot", &["tc"])
+            .blocking_save_file();
+        let Some(dest) = dest else {
+            return Ok(None);
+        };
+        let path = dest.into_path()?;
+        ensure!(path.to_str().is_some(), "Choose a UTF-8 snapshot path");
+        let state = app.state::<DesktopState>();
+        let current = state.current_root(Some(&library_path))?;
+        let preview = portable::export_reviewed(&current, &policy, &path, &reviewed_hash)?;
+        Ok(Some(SnapshotFile { path, preview }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn recovery_verify_local(
+    window: WebviewWindow,
+    selection: State<'_, LocalSnapshotSelection>,
+) -> CommandResult<Option<SnapshotFile>> {
+    let shared = selection.inner().0.clone();
+    run_blocking(move || {
+        // A second picker cannot race the previous review's restore. Drop the
+        // reviewed input during selection and never accept a WebView path.
+        let mut selected = shared
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("Wait for the current snapshot review"))?;
+        *selected = None;
+        let input = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose one library snapshot to verify")
+            .add_filter("Trusticanum library snapshot", &["tc"])
+            .blocking_pick_file();
+        let Some(input) = input else {
+            return Ok(None);
+        };
+        let path = input.into_path()?;
+        ensure!(path.to_str().is_some(), "Choose a UTF-8 snapshot path");
+        let preview = portable::verify(&path)?;
+        *selected = Some(SelectedSnapshot {
+            path: path.clone(),
+            digest: preview.content_sha256.clone(),
+        });
+        Ok(Some(SnapshotFile { path, preview }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) fn recovery_cancel_local(selection: State<'_, LocalSnapshotSelection>, digest: String) {
+    if let Ok(mut selected) = selection.inner().0.try_lock()
+        && selected.as_ref().is_some_and(|s| s.digest == digest)
+    {
+        *selected = None;
+    }
+}
+
+#[tauri::command]
+pub(super) async fn recovery_restore_local(
+    app: AppHandle,
+    selection: State<'_, LocalSnapshotSelection>,
+    digest: String,
+) -> CommandResult<Restoration> {
+    let shared = selection.inner().0.clone();
+    run_blocking(move || {
+        let selected = {
+            let mut active = shared
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Wait for the current snapshot review"))?;
+            ensure!(
+                active.as_ref().is_some_and(|s| s.digest == digest),
+                "The snapshot review expired. Verify the file again."
+            );
+            active.take().context("Verify the snapshot first")?
+        };
+        restore_copy(&app, &digest, |copy| {
+            portable::restore_reviewed(&selected.path, copy, &digest)
+        })
     })
     .await
 }

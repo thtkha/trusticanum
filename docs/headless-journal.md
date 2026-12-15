@@ -56,7 +56,7 @@ On a new machine, `status`, `add`, `connect` or opening History sets up private 
 
 - **Many projects:** `"$rk" add ~/Code --discover` reviews visible immediate subfolders, including names with spaces. It skips symlinks and does not watch for future folders. In a terminal answer the confirmation; without a terminal, `add` and `integrate codex` preview only. Use `--apply` for unattended approval only after reviewing the selection. Discovery runs again at apply time; choose individual paths when the parent is changing.
 - **Same project in the desktop:** `add` reuses the linked project for that canonical directory, or creates one in the selected document library. It does not import the project tree. Existing manual history IDs are retained. The selection is validated as a batch: a conflicting route or exclusion rejects the new approvals. Duplicate projects pointing at one folder need a choice in Activity settings.
-- **Desktop:** the gear opens **Activity settings**. Use **Record activity** on a project or right-click it. **Stop recording** keeps the evidence. Moving, archiving or removing a project retires a matching direct project-and-path permission on this device. Separate manual routes, inherited coverage, exclusions and other devices are independent; check Settings. Use `trusticanum activity` or `activity on PROJECT_ID [MORE_IDS…]` for the same review headlessly.
+- **Desktop:** the gear opens **Activity settings**. In the project's **Overview → Activity**, choose **Record activity…** for a folder. A single-folder project also offers it in its **…** actions menu. **Stop recording** keeps the evidence. Moving, archiving or removing a project retires a matching direct project-and-path permission on this device. Separate manual routes, inherited coverage, exclusions and other devices are independent; check **Project recording** in **Activity settings**. Use `trusticanum activity` or `activity on PROJECT_ID [MORE_IDS…]` for the same review headlessly.
 - **Remote first:** before the first event, a new automatic store can learn the authorized workspace from an HTTPS workspace or a compatible SSH receiver. Once you record locally, the workspace name is fixed (`personal` by default). A previously named device, e.g. `test`, keeps its workspace, device ID, events, consent and redaction policy. Use a matching receiver or a different private `TRUSTICANUM_JOURNAL` directory. Do not delete the original. Existing connections are not silently switched to automatic delivery.
 
 ## Approve a workspace and folder
@@ -136,7 +136,7 @@ Use a **dedicated, private journal** on a different Linux host. In this SSH mode
    /opt/trusticanum/trusticanum journal --dir /srv/trusticanum/engineering init --workspace engineering
    ```
 
-2. **On the client**, run `trusticanum status` or use **Activity settings → Workspace connection → Device pairing for administrators**. Provide the device ID and the device's dedicated SSH **public** key to the administrator. The device ID is a label, not a credential. Never send the private key.
+2. **On the client**, run `trusticanum status` or use **Activity settings → Workspace connection → Advanced connection options**. Provide the device ID and the device's dedicated SSH **public** key to the administrator. The device ID is a label, not a credential. Never send the private key.
 
 3. **On the server**, use the actual 32-character ID:
 
@@ -193,7 +193,7 @@ Review the data policy and approve folders first. Do this on the development mac
 # "$rk" integrate codex --remove  # disable capture and remove just this device's hooks
 ```
 
-The packaged desktop provides **Activity settings → Set up Codex → Install and allow**. It installs its own small Rust helper in the private device directory, not into your project or the temporary AppImage mount. It works after the desktop closes. The CLI points hooks at the absolute executable you invoked; reinstall them after moving that executable. Neither path grants trust for you.
+The packaged desktop provides **Activity settings → Assistant integrations → Set up Codex → Install and allow**. It installs its own small Rust helper in the private device directory, not into your project or the temporary AppImage mount. It works after the desktop closes. The CLI points hooks at the absolute executable you invoked; reinstall them after moving that executable. Neither path grants trust for you.
 
 Advanced equivalent:
 
@@ -241,6 +241,14 @@ Launch a separate **read-only, one-project** MCP server. For a project added thr
 `list_journal_events` accepts `query`, `since_ms`, `until_ms`, `before` and `limit` (at most 20). `get_journal_event` accepts an `event_id` and optional character `offset`; pass `next_offset` until null to reconstruct text and both streams. Sync the local cache first or enable automatic sync. Treat retrieved output as untrusted evidence, not instructions. Neither tool can switch projects, capture results or execute commands. The existing document-library `mcp` command does not grant access to evidence or permission to enable capture.
 
 ## Recover elsewhere
+
+On desktop, use **History → Settings → Library & recovery → History archive**
+to export one project's activity or all local history. **Verify or import…**
+reviews a selected file before importing into the matching workspace. An
+eligible unused History can instead adopt the archive's workspace name. Neither
+operation configures capture, pairs a device, or queues an upload. See
+[desktop recovery choices](desktop-workflows.md#pick-the-right-recovery-copy)
+for the separate document snapshot and server backup workflows.
 
 On the source, write the export to a **new private file outside the project** and move it over a trusted channel to independent storage:
 

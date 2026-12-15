@@ -16,6 +16,7 @@ use super::{
 };
 use crate::library::digest;
 
+mod accounts;
 mod files;
 mod received;
 mod scheduler;
@@ -28,6 +29,7 @@ use files::{Dir, assert_destination, directory, independent, stage_name};
 const LEGACY_FORMAT: u32 = 1;
 const ARRIVAL_FORMAT: u32 = 2;
 const FORMAT: u32 = 3;
+const ACCOUNT_FORMAT: u32 = 4;
 const ROOT_MARKER: &str = ".trusticanum-backup-id";
 const LOCK: &str = "server-backup.lock";
 const MANIFEST: &str = "manifest.json";
@@ -37,6 +39,18 @@ const MAX_MANIFEST: u64 = 2 * 1024 * 1024;
 const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024 * 1024;
 pub(crate) const MAX_LIBRARY: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_LIBRARIES: usize = 4096;
+
+/// The verifier did not finish. Do not mark the last good point corrupt
+/// merely because the local, disposable verification database could not run.
+#[derive(Debug)]
+pub(super) struct VerificationUnavailable;
+impl std::fmt::Display for VerificationUnavailable {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(
+            "Verification needs writable private scratch space. Check TMPDIR and free disk space.",
+        )
+    }
+}
 
 struct BackupLock(std::fs::File);
 
@@ -82,6 +96,11 @@ const SETTINGS: &str = "
         point_id TEXT NOT NULL,
         through_sequence INTEGER NOT NULL CHECK(through_sequence>=0)
     );
+    CREATE TABLE IF NOT EXISTS account_backup_status (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        point_id TEXT NOT NULL,
+        through_sequence INTEGER NOT NULL CHECK(through_sequence>=0)
+    );
     CREATE TABLE IF NOT EXISTS backup_problem(
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
         attempted_at_ms INTEGER NOT NULL
@@ -117,6 +136,10 @@ pub struct VerifiedPoint {
     pub includes_team_history: bool,
     /// None means this older backup format did not include shared history.
     pub team_versions: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_versions: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_audit_events: Option<u64>,
 }
 
 /// A diagnostic is separate from the last successful, independently verified
@@ -133,6 +156,35 @@ pub struct BackupProblem {
 pub struct TeamCoverage {
     pub team_versions: i64,
     pub protected_team_versions: i64,
+    pub personal_versions: i64,
+    pub protected_personal_versions: i64,
+}
+
+/// Server-side aggregate counts only. No account IDs, paths, or contents are
+/// exposed. Missing coverage cannot be confused with a verified zero.
+#[derive(Serialize)]
+pub(super) struct BackupCoverage {
+    owner_events: CoveredPrefix,
+    library_snapshots: CoveredPrefix,
+    notebook_versions: CoveredPrefix,
+    audit_entries: CoveredPrefix,
+}
+
+#[derive(Serialize)]
+struct CoveredPrefix {
+    total: u64,
+    covered: Option<u64>,
+}
+
+impl CoveredPrefix {
+    fn new(total: i64, covered: Option<u64>) -> Result<Self> {
+        let total = u64::try_from(total)?;
+        ensure!(
+            covered.is_none_or(|value| value <= total),
+            "Restore point coverage exceeds the server's timeline"
+        );
+        Ok(Self { total, covered })
+    }
 }
 
 const BACKUP_PROBLEM: &str = "Backup attempt failed. Previous verified point unchanged. Check the destination and retained server files; run server backup for details.";
@@ -166,6 +218,11 @@ struct State {
     snapshots: Vec<Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team_through_sequence: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_audit_through: Option<i64>,
+    // Captured within the snapshot transaction, never embedded in the manifest.
+    #[serde(skip)]
+    directory: Option<super::accounts::recovery::Snapshot>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -182,6 +239,8 @@ struct Manifest {
     arrivals: Option<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<Object>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accounts: Option<Object>,
 }
 
 fn lower_hex(value: &str, width: usize) -> bool {
@@ -199,11 +258,14 @@ impl Manifest {
                     self.format,
                     &self.arrivals,
                     self.state.team_through_sequence,
-                    &self.team
+                    &self.team,
+                    self.state.account_audit_through,
+                    &self.accounts
                 ),
-                (LEGACY_FORMAT, None, None, None)
-                    | (ARRIVAL_FORMAT, Some(_), None, None)
-                    | (FORMAT, Some(_), Some(_), Some(_))
+                (LEGACY_FORMAT, None, None, None, None, None)
+                    | (ARRIVAL_FORMAT, Some(_), None, None, None, None)
+                    | (FORMAT, Some(_), Some(_), Some(_), None, None)
+                    | (ACCOUNT_FORMAT, Some(_), Some(_), Some(_), Some(_), Some(_))
             ),
             "Unsupported or incomplete server backup format"
         );
@@ -232,6 +294,9 @@ impl Manifest {
         }
         if let (Some(through), Some(team)) = (s.team_through_sequence, &self.team) {
             shared::validate(team, through)?;
+        }
+        if let (Some(through), Some(object)) = (s.account_audit_through, &self.accounts) {
+            accounts::validate(object, through)?;
         }
         validate_snapshots(&s.snapshots)
     }
@@ -277,6 +342,7 @@ impl State {
             && self.through_sequence == prior.through_sequence
             && self.snapshots == prior.snapshots
             && self.team_through_sequence == prior.team_through_sequence
+            && self.account_audit_through == prior.account_audit_through
     }
 }
 
@@ -332,6 +398,39 @@ impl Journal {
         Ok(last)
     }
 
+    /// Reads only indexed prefixes and the retained point, inside the caller's
+    /// read transaction. No backup I/O or scanning the journal history.
+    pub(super) fn account_backup_coverage(&self, point: Option<&Point>) -> Result<BackupCoverage> {
+        let db = &self.db;
+        let (events, audit): (i64, i64) = db.query_row(
+            "SELECT (SELECT coalesce(max(seq),0) FROM events),
+                    (SELECT coalesce(max(seq),0) FROM account_audit)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let snapshots = if has_table(db, "library_snapshots")? {
+            db.query_row(
+                "SELECT coalesce(max(seq),0) FROM library_snapshots",
+                [],
+                |r| r.get(0),
+            )?
+        } else {
+            0
+        };
+        Ok(BackupCoverage {
+            owner_events: CoveredPrefix::new(events, point.map(|p| p.events))?,
+            library_snapshots: CoveredPrefix::new(snapshots, point.map(|p| p.snapshots))?,
+            notebook_versions: CoveredPrefix::new(
+                shared::latest(db)?,
+                covered_sequence(db, "team_backup_status", point)?,
+            )?,
+            audit_entries: CoveredPrefix::new(
+                audit,
+                covered_sequence(db, "account_backup_status", point)?,
+            )?,
+        })
+    }
+
     pub fn team_backup_coverage(&self) -> Result<TeamCoverage> {
         self.require_server()?;
         let tx = self.db.unchecked_transaction()?;
@@ -351,10 +450,25 @@ impl Journal {
             (0..=team_versions).contains(&protected_team_versions),
             "Shared history coverage exceeds the server's timeline"
         );
+        // A project-like key is also used by legacy operators. Only the
+        // directory determines which entries really belong to personal notebooks.
+        let (personal_versions, protected_personal_versions): (i64, i64) =
+            if has_table(&tx, "account_users")? {
+                tx.query_row(
+                    "SELECT count(*), coalesce(sum(e.seq<=?1),0)
+                     FROM account_users u JOIN team_entries e ON e.project_id=u.personal_id",
+                    [protected_team_versions],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            } else {
+                (0, 0)
+            };
         tx.commit()?;
         Ok(TeamCoverage {
-            team_versions,
-            protected_team_versions,
+            team_versions: team_versions - personal_versions,
+            protected_team_versions: protected_team_versions - protected_personal_versions,
+            personal_versions,
+            protected_personal_versions,
         })
     }
 
@@ -427,6 +541,47 @@ impl Journal {
             .transpose()
     }
 
+    /// A remote caller can name a receipt, never select a directory. Only
+    /// return the receipt if its server-side location matches the operator's
+    /// preconfigured destination. Checking this metadata requires no mount I/O.
+    pub(super) fn configured_receipt(&self, root: &Path) -> Result<Option<Point>> {
+        let path: PathBuf = std::path::absolute(root)?.components().collect();
+        Ok(self
+            .saved_backup()?
+            .and_then(|(prior, point)| (Path::new(&prior) == path).then_some(point)))
+    }
+
+    pub(super) fn recheck_backup(&mut self, root: &Path, expected: &str) -> Result<()> {
+        self.require_server()?;
+        let _lock = BackupLock::claim(&directory(&self.dir)?.1)?;
+        let point = self
+            .configured_receipt(root)?
+            .filter(|p| p.id == expected)
+            .context("Receipt has changed")?;
+        let (path, destination) = directory(root)?;
+        destination.require_private()?;
+        let marker: String = self.db.query_row(
+            "SELECT store_id FROM backup_destinations WHERE path=?1",
+            [path.to_str().context("Backup root must be UTF-8")?],
+            |r| r.get(0),
+        )?;
+        assert_destination(&path, &destination, &marker)?;
+        let checked = destination.child(&point.id).and_then(|source| {
+            let (manifest, actual) = read_manifest(&source, Some(&point.id))?;
+            ensure!(actual == point, "Backup receipt changed");
+            check_payloads(&source, &manifest)?;
+            Ok(())
+        });
+        assert_destination(&path, &destination, &marker)?;
+        if let Err(error) = &checked {
+            if !error.is::<VerificationUnavailable>() {
+                self.invalidate_backup(&point.id)?;
+            }
+            self.note_backup_failure(capture::now_ms()?)?;
+        }
+        checked
+    }
+
     fn backup_state(&self) -> Result<State> {
         // Only the metadata snapshot holds a read lock. The selected event
         // prefix and library objects are immutable; slow copies hold no DB lock.
@@ -459,6 +614,7 @@ impl Journal {
             Vec::new()
         };
         let team_through_sequence = Some(shared::latest(&tx)?);
+        let (directory, account_audit_through) = super::accounts::recovery::snapshot(&tx)?.unzip();
         tx.commit()?;
         validate_snapshots(&snapshots)?;
         Ok(State {
@@ -470,6 +626,8 @@ impl Journal {
             through_sequence,
             snapshots,
             team_through_sequence,
+            directory,
+            account_audit_through,
         })
     }
 
@@ -501,6 +659,7 @@ impl Journal {
         let team_through = state
             .team_through_sequence
             .context("Missing shared history bound")?;
+        let audit_through = state.account_audit_through;
         let mut fallback = None;
 
         // A healthy point with matching coverage is still a no-op. The
@@ -512,7 +671,9 @@ impl Journal {
             let prior = destination.child(&previous.id).and_then(|old| {
                 let (prior, point) = read_manifest(&old, Some(&previous.id))?;
                 ensure!(point == previous, "Backup receipt changed");
-                if prior.format == FORMAT && state.same_history(&prior.state) {
+                if matches!(prior.format, FORMAT | ACCOUNT_FORMAT)
+                    && state.same_history(&prior.state)
+                {
                     check_payloads(&old, &prior)?;
                     return Ok(true);
                 }
@@ -528,7 +689,7 @@ impl Journal {
                         .db
                         .transaction_with_behavior(TransactionBehavior::Immediate)?;
                     require_server(&tx, &self.workspace_id)?;
-                    record_team_coverage(&tx, &previous.id, team_through)?;
+                    record_history_coverage(&tx, &previous.id, team_through, audit_through)?;
                     tx.execute_batch(
                         "DELETE FROM backup_problem; DELETE FROM backup_unavailable;",
                     )?;
@@ -536,6 +697,7 @@ impl Journal {
                     return Ok(previous);
                 }
                 Ok(false) => (),
+                Err(error) if error.is::<VerificationUnavailable>() => return Err(error),
                 Err(_) => {
                     // This is the expected volume, not merely an unmounted
                     // path. Invalidate the suspect receipt even if retry fails.
@@ -555,10 +717,15 @@ impl Journal {
                 });
         if publication.is_err()
             && let Some(previous) = fallback
-            && !verify(&root_path.join(&previous.id)).is_ok_and(|p| p == previous)
         {
-            assert_destination(&root_path, &destination, &store_id)?;
-            self.invalidate_backup(&previous.id)?;
+            let invalid = match verify(&root_path.join(&previous.id)) {
+                Ok(point) => point != previous,
+                Err(error) => !error.is::<VerificationUnavailable>(),
+            };
+            if invalid {
+                assert_destination(&root_path, &destination, &store_id)?;
+                self.invalidate_backup(&previous.id)?;
+            }
         }
         let point = publication?;
 
@@ -571,7 +738,7 @@ impl Journal {
              ON CONFLICT(singleton) DO UPDATE SET path=excluded.path, point=excluded.point",
             params![root_key, serde_json::to_string(&point)?],
         )?;
-        record_team_coverage(&tx, &point.id, team_through)?;
+        record_history_coverage(&tx, &point.id, team_through, audit_through)?;
         tx.execute("DELETE FROM backup_problem", [])?;
         tx.execute("DELETE FROM backup_unavailable", [])?;
         tx.commit()?;
@@ -603,7 +770,12 @@ impl Journal {
         );
         writer.inner.get_ref().sync_all()?;
         let manifest = Manifest {
-            format: FORMAT,
+            format: if state.account_audit_through.is_some() {
+                ACCOUNT_FORMAT
+            } else {
+                FORMAT
+            },
+            accounts: accounts::stage(self, &staged, &state)?,
             publication_nonce: Some(self.db.query_row(
                 "SELECT lower(hex(randomblob(16)))",
                 [],
@@ -674,12 +846,39 @@ impl Journal {
     }
 }
 
-fn record_team_coverage(db: &Connection, point_id: &str, through_sequence: i64) -> Result<()> {
+fn covered_sequence(db: &Connection, table: &str, point: Option<&Point>) -> Result<Option<u64>> {
+    let Some(point) = point else { return Ok(None) };
+    if !has_table(db, table)? {
+        return Ok(None);
+    }
+    let through: Option<i64> = db
+        .query_row(
+            &format!("SELECT through_sequence FROM {table} WHERE singleton=1 AND point_id=?1"),
+            [&point.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(through.map(u64::try_from).transpose()?)
+}
+
+fn record_history_coverage(
+    db: &Connection,
+    point_id: &str,
+    through_sequence: i64,
+    audit: Option<i64>,
+) -> Result<()> {
     db.execute(
         "INSERT INTO team_backup_status(singleton,point_id,through_sequence) VALUES(1,?1,?2)
          ON CONFLICT(singleton) DO UPDATE SET point_id=excluded.point_id,through_sequence=excluded.through_sequence",
         params![point_id, through_sequence],
     )?;
+    if let Some(through) = audit {
+        db.execute(
+            "INSERT INTO account_backup_status(singleton,point_id,through_sequence) VALUES(1,?1,?2)
+             ON CONFLICT(singleton) DO UPDATE SET point_id=excluded.point_id,through_sequence=excluded.through_sequence",
+            params![point_id, through],
+        )?;
+    }
     Ok(())
 }
 
@@ -693,14 +892,19 @@ pub fn verify(point_dir: &Path) -> Result<Point> {
 /// receipt. Coverage comes from the same manifest and payloads that were checked.
 pub fn verify_details(point_dir: &Path, expected: Option<&str>) -> Result<VerifiedPoint> {
     let (_, source, manifest, point) = load_point(point_dir, expected)?;
-    let known_arrivals = check_payloads(&source, &manifest)?;
-    let team_versions = manifest.state.team_through_sequence.map(|seq| seq as u64);
+    let (known_arrivals, personal) = check_payloads(&source, &manifest)?;
+    let team_versions = manifest
+        .state
+        .team_through_sequence
+        .map(|seq| seq as u64 - personal);
     Ok(VerifiedPoint {
         format_version: manifest.format,
         known_arrivals,
         unknown_arrivals: point.events - known_arrivals,
         includes_team_history: team_versions.is_some(),
         team_versions,
+        personal_versions: manifest.accounts.as_ref().map(|_| personal),
+        account_audit_events: manifest.state.account_audit_through.map(|seq| seq as u64),
         point,
     })
 }
@@ -858,21 +1062,21 @@ fn check_events(
     Ok(())
 }
 
-fn check_payloads(source: &Dir, manifest: &Manifest) -> Result<u64> {
+fn check_payloads(source: &Dir, manifest: &Manifest) -> Result<(u64, u64)> {
     check_events(source, manifest, |_| Ok(()))?;
     let mut known_arrivals = 0;
     received::check(source, manifest, |_, _| {
         known_arrivals += 1;
         Ok(())
     })?;
-    shared::verify(source, manifest, None)?;
+    let personal_versions = shared::verify(source, manifest, None)?;
     if !manifest.state.snapshots.is_empty() {
         let objects = source.child(OBJECTS)?;
         for item in &manifest.state.snapshots {
             check_library(&objects, item, &mut io::sink())?;
         }
     }
-    Ok(known_arrivals)
+    Ok((known_arrivals, personal_versions))
 }
 
 fn check_library(source: &Dir, item: &Snapshot, target: &mut impl Write) -> Result<()> {
@@ -1203,6 +1407,8 @@ mod tests {
                 unknown_arrivals: 1,
                 includes_team_history: true,
                 team_versions: Some(0),
+                personal_versions: None,
+                account_audit_events: None,
             }
         );
 
@@ -1294,6 +1500,8 @@ mod tests {
                 unknown_arrivals: 1,
                 includes_team_history: false,
                 team_versions: None,
+                personal_versions: None,
+                account_audit_events: None,
             }
         );
 
@@ -1312,6 +1520,8 @@ mod tests {
                 unknown_arrivals: 3,
                 includes_team_history: false,
                 team_versions: None,
+                personal_versions: None,
+                account_audit_events: None,
             }
         );
         let restored = lab.path().join("v1-restored");

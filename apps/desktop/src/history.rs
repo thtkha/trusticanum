@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use rusty_knowledge::journal::{
-    ConnectMode, Event, Journal, Page, activity::ActivityStatus, historical, https, integration,
+    ConnectMode, Event, ExclusionReview, Journal, Page, activity::ActivityStatus, historical,
+    https, integration,
 };
 use rusty_knowledge::{handoff, projects::ProjectApproval, recall, workspace::Workspace};
 use tauri::{State, WebviewWindow};
@@ -65,6 +66,73 @@ fn paired_status(dir: &Path) -> Result<Option<PairedWorkspace>> {
 #[tauri::command]
 pub(super) async fn history_pairing() -> CommandResult<Option<PairedWorkspace>> {
     run_blocking(|| paired_status(&Journal::default_directory()?)).await
+}
+
+#[tauri::command]
+pub(super) async fn history_open_workspace(server_id: String, origin: String) -> CommandResult<()> {
+    run_blocking(move || {
+        let journal = Journal::open_read_only(&Journal::default_directory()?)?;
+        let paired = journal.connected_https_origin(&server_id)?;
+        ensure!(
+            origin == paired,
+            "The paired address changed. Refresh History first."
+        );
+        super::workspace_browser::open(&paired)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn history_exclusion_preview(
+    window: WebviewWindow,
+) -> CommandResult<Option<ExclusionReview>> {
+    run_blocking(move || {
+        let dir = Journal::default_directory()?;
+        let routes = Journal::open_read_only(&dir)?.status()?.routes;
+        let mut approved = routes.iter().filter(|route| route.project_id.is_some());
+        let first = approved.next();
+        let mut chooser = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose a subfolder to exclude from recording");
+        if let Some(route) = first
+            && approved.next().is_none()
+            && route.path.is_dir()
+        {
+            chooser = chooser.set_directory(&route.path);
+        }
+        let folder = chooser.blocking_pick_folder();
+        folder
+            .map(|folder| Journal::open_read_only(&dir)?.preview_exclusion(&folder.into_path()?))
+            .transpose()
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn history_exclude_folder(
+    review: ExclusionReview,
+) -> CommandResult<ActivityStatus> {
+    run_blocking(move || {
+        let mut journal = Journal::open(&Journal::default_directory()?)?;
+        journal.apply_exclusion(&review)?;
+        status(&journal)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn history_remove_exclusion(
+    path: PathBuf,
+    device_id: String,
+) -> CommandResult<ActivityStatus> {
+    run_blocking(move || {
+        let mut journal = Journal::open(&Journal::default_directory()?)?;
+        journal.remove_exclusion(&path, &device_id)?;
+        status(&journal)
+    })
+    .await
 }
 
 #[tauri::command]

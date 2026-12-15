@@ -38,9 +38,10 @@ the recovered project explicitly before linking its new location.
 
 ## Desktop and MCP
 
-In the desktop **Projects → Overview → Working folders**, choose **Link another
+Open the project and choose **Overview → Files → Working folders → Link another
 folder**. The tree in the left pane lets you choose which folder to browse.
-Each folder has its own **Record activity** control. Opening a supported project
+In **Overview → Activity**, approve recording separately for each eligible
+folder. Opening a supported project
 file in the tree registers it in the library and attaches it to the project;
 ordinary source-file previews do not register or collect file contents.
 

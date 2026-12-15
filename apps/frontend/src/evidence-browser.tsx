@@ -1,6 +1,6 @@
 import {
   ArrowLeft, CalendarRange, ChevronLeft, ChevronRight, ClipboardList, Clock3, Cloud, Copy, Download, FileText, Folder, HardDrive,
-  History, Layers3, RefreshCw, Search, X,
+  History, Layers3, RefreshCw, Search,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { explain } from "./client";
@@ -130,8 +130,15 @@ function Detail({ item, onLink, onBack, onOpen, onPage, server, api, projectLabe
     ? { server, document: onlineDocument, project: item.project_id } : undefined;
   useLayoutEffect(() => { if (!hidden) title.current?.focus({ preventScroll: true }); }, [hidden]);
   return <article className="recall-detail" aria-label="Retained evidence" hidden={hidden}>
+    <header className="recall-detail-heading">
+      <h2 tabIndex={-1} ref={title}>{item.kind === "command" ? commandLabel(item.title) : item.title}</h2>
+      <p className="recall-subtle">{[
+        item.kind === "original" ? "Original-file proof" : `${item.kind} · ${provider(item.source)}`,
+        projectLabel, when(item.timestamp_ms), item.kind === "decision" || item.kind === "iteration" ? matchLabel(item) : item.location,
+      ].filter(Boolean).join(" · ")}</p>
+    </header>
     <div className="recall-detail-actions">
-      <button type="button" className="button button-outline" onClick={onBack}><ArrowLeft /> Back</button>
+      <button type="button" className="button button-outline" onClick={onBack}><ArrowLeft aria-hidden="true" /> Back</button>
       {onOpen && item.document_id && <button className="button button-outline" onClick={() => onOpen(item)}>
         <FileText /> Open document</button>}
       {versionScope && <button type="button" className="button button-outline" aria-expanded={showVersions}
@@ -141,10 +148,6 @@ function Detail({ item, onLink, onBack, onOpen, onPage, server, api, projectLabe
         catch { setCopied("Select the key below"); }
       }}><Copy /> {copied || "Copy citation"}</button>
     </div>
-    <p className="history-eyebrow">{item.kind === "original" ? "Original-file proof" : `${item.kind} · ${provider(item.source)}`}</p>
-    <h2 tabIndex={-1} ref={title}>{item.kind === "command" ? commandLabel(item.title) : item.title}</h2>
-    <p className="recall-subtle">{[when(item.timestamp_ms), item.kind === "decision" || item.kind === "iteration"
-      ? matchLabel(item) : item.location].filter(Boolean).join(" · ")}</p>
     {reviewing && <p className="recall-subtle">Viewing the exact retained source. Related links reflect what is available now, not what the review could see then.</p>}
     <code className="recall-key">{item.key}</code>
     {!hidden && item.project_id && (item.kind === "decision" || item.kind === "iteration") &&
@@ -175,11 +178,13 @@ function Detail({ item, onLink, onBack, onOpen, onPage, server, api, projectLabe
   </article>;
 }
 
-export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, onOpen }: {
-  initialQuery: string; scope?: Scope; online?: boolean; onClose: () => void; onOpen?: (item: Hit) => void;
+export function EvidenceBrowser({ initialQuery, scope, online = false, localTimeline, returnLabel = "Workspace", onClose, onOpen }: {
+  initialQuery: string; scope?: Scope; online?: boolean; localTimeline?: { key?: string }; returnLabel?: string;
+  onClose: () => void; onOpen?: (item: Hit) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const timelineTab = useRef<HTMLButtonElement>(null);
   const localLocation = useRef<HTMLButtonElement>(null);
   const results = useRef<HTMLElement>(null);
   const resultsTitle = useRef<HTMLHeadingElement>(null);
@@ -194,7 +199,7 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
   const [catalogReady, setCatalogReady] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [query, setQuery] = useState(initialQuery);
-  const [view, setView] = useState<"search" | "timeline" | "resume" | "review">("search");
+  const [view, setView] = useState<"search" | "timeline" | "resume" | "review">(localTimeline ? "timeline" : "search");
   const [submitted, setSubmitted] = useState(online ? "" : initialQuery.trim());
   const [revision, setRevision] = useState(0);
   const [category, setCategory] = useState<Category>("");
@@ -203,7 +208,8 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
   const [page, setPage] = useState<EvidenceSet>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [trail, setTrail] = useState<Location[]>([]);
+  const [trail, setTrail] = useState<Location[]>(() => localTimeline?.key && scope?.id
+    ? [{ key: localTimeline.key, offset: 0, readProject: scope.id }] : []);
   const [original, setOriginal] = useState<Original>();
   const [readError, setReadError] = useState("");
   const [cache, setCache] = useState<"idle" | "confirm" | "saving">("idle");
@@ -252,7 +258,7 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
     active.current = true;
     const element = dialog.current!;
     element.showModal();
-    input.current?.focus();
+    (localTimeline ? timelineTab.current : input.current)?.focus();
     return () => { active.current = false; element.close(); };
   }, []);
   useEffect(() => {
@@ -260,12 +266,12 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
     historyClient.status().then(value => {
       if (!live) return;
       setStatus(value);
-      if ((online || (value.browse_only && !initialQuery.trim())) && value.delivery === "connected"
+      if (!localTimeline && (online || (value.browse_only && !initialQuery.trim())) && value.delivery === "connected"
         && value.server_id && value.remote_host?.startsWith("https://")) setServer(value.server_id);
     }).catch(() => { /* An offline library can still be searched. */ })
       .finally(() => { if (live) setReady(true); });
     return () => { live = false; };
-  }, [online, initialQuery]);
+  }, [online, initialQuery, localTimeline]);
 
   useEffect(() => {
     if (!ready) return;
@@ -290,8 +296,10 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
 
   useLayoutEffect(() => {
     let live = true;
-    setPage(undefined); setError(""); setTrail([]);
-    if (!searching || !catalogReady || (!submitted && !project)) { setBusy(false); return; }
+    setPage(undefined); setError("");
+    if (!searching) { setBusy(false); return; }
+    setTrail([]);
+    if (!catalogReady || (!submitted && !project)) { setBusy(false); return; }
     setBusy(true);
     const call = submitted ? api.find(project, submitted, category, mode) : api.browse(project, category, offset);
     call.then(value => { if (live) setPage(value); })
@@ -332,13 +340,16 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
   const matches = page?.action === "matches" ? page : undefined;
   const filtered = projects.filter(p => !filter || `${p.title} ${p.id}`.toLowerCase().includes(filter.toLowerCase()));
   function back() {
-    if (!searching && trail.length === 1) {
+    if (trail.length === 1) {
       const key = position?.key;
       const origin = detailOrigin.current;
       requestAnimationFrame(() => {
         if (origin && results.current?.contains(origin)) origin.focus();
-        else [...results.current?.querySelectorAll<HTMLButtonElement>("[data-evidence-key]") ?? []]
-          .find(node => node.dataset.evidenceKey === key)?.focus();
+        else {
+          const row = [...results.current?.querySelectorAll<HTMLButtonElement>("[data-evidence-key]") ?? []]
+            .find(node => node.dataset.evidenceKey === key);
+          (row ?? resultsTitle.current)?.focus();
+        }
       });
     }
     setTrail(path => path.slice(0, -1));
@@ -376,25 +387,30 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
     }}>
     <div className="recall-frame" data-view={view} data-reading={!!position}>
       <header className="history-topline">
-        <div className="history-title-icon">{reviewing ? <CalendarRange /> : resuming ? <ClipboardList /> : chronological ? <Clock3 /> : <Search />}</div>
+        <button type="button" className="history-return" aria-label={`Back to ${returnLabel}`} title={`Back to ${returnLabel}`}
+          disabled={saving} onClick={onClose}><ArrowLeft aria-hidden="true" /><span>{returnLabel}</span></button>
         <div className="history-title">
-          <p className="history-eyebrow">{server ? `Workspace · ${status?.workspace_id}` : "On this device"}</p>
-          <h1>{reviewing ? "Review work" : resuming ? "Resume work" : "Find evidence"}</h1>
-        </div>
-        <div className="recall-switch recall-view" role="group" aria-label="Evidence view">
-          <button type="button" aria-pressed={searching} disabled={saving} onClick={() => changeView("search")}><Search /> Search</button>
-          <button type="button" aria-pressed={chronological} disabled={saving} onClick={() => changeView("timeline")}><Clock3 /> Timeline</button>
-          <button type="button" aria-pressed={resuming} disabled={saving} onClick={() => changeView("resume")}><ClipboardList /> Resume</button>
-          <button type="button" aria-pressed={reviewing} disabled={saving} onClick={() => changeView("review")}><CalendarRange /> Review</button>
+          <h1>{reviewing ? "Review work" : resuming ? "Resume work" : chronological ? "Evidence timeline" : "Find evidence"}</h1>
         </div>
         {connected && <div role="group" aria-label="Search location" className="recall-switch recall-location">
           <button type="button" ref={localLocation} aria-pressed={!server} disabled={saving} onClick={() => switchSource(null)}>
-            <HardDrive /> This device</button>
+            <HardDrive aria-hidden="true" /> This device</button>
           <button type="button" aria-pressed={!!server} disabled={saving} title={status?.remote_host ?? ""}
-            onClick={() => switchSource(connected)}><Cloud /> Workspace</button>
+            onClick={() => switchSource(connected)}><Cloud aria-hidden="true" /> Workspace</button>
         </div>}
-        <button type="button" className="icon-btn" aria-label="Close evidence" title="Close evidence" disabled={saving} onClick={onClose}><X /></button>
       </header>
+      <div className="recall-subnav">
+        <nav className="recall-switch recall-view" aria-label="Evidence view">
+          <button type="button" aria-pressed={searching} disabled={saving} onClick={() => changeView("search")}><Search aria-hidden="true" /> Search</button>
+          <button type="button" ref={timelineTab} aria-pressed={chronological} disabled={saving} onClick={() => changeView("timeline")}><Clock3 aria-hidden="true" /> Timeline</button>
+          <button type="button" aria-pressed={resuming} disabled={saving} onClick={() => changeView("resume")}><ClipboardList aria-hidden="true" /> Resume</button>
+          <button type="button" aria-pressed={reviewing} disabled={saving} onClick={() => changeView("review")}><CalendarRange aria-hidden="true" /> Review</button>
+        </nav>
+        <div className="recall-scope">
+          {server ? <Cloud aria-hidden="true" /> : <HardDrive aria-hidden="true" />}
+          <span>{server ? `Workspace: ${status?.workspace_id ?? "Paired workspace"}` : "On this device"}</span>
+        </div>
+      </div>
       {chronological ? <TimelineFilterBar timeline={timeline} saving={saving}
         onApply={() => { timeline.apply(); setTrail([]); results.current?.scrollTo(0, 0); }}
         onClear={() => { timeline.clear(); setTrail([]); results.current?.scrollTo(0, 0); }}
@@ -417,6 +433,7 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
       </form>}
       <div className="recall-body" data-reading={!!position}>
         <nav aria-label="Evidence projects" className="recall-projects">
+          <h2 className="recall-projects-title">Projects</h2>
           <input type="search" aria-label="Filter evidence projects" placeholder="Filter projects…" value={filter}
             onChange={event => setFilter(event.target.value)} />
           {!resuming && <button disabled={saving} aria-pressed={!project && (!reviewing || reviewAll)}
@@ -524,12 +541,13 @@ export function EvidenceBrowser({ initialQuery, scope, online = false, onClose, 
             {items?.length === 0 && <div className="recall-callout"><h3>{submitted ? "No matching evidence" : "No entries here"}</h3>
               <p>{submitted ? "Try another phrase or broaden the scope. A missing result doesn’t prove something never happened."
                 : "Check the selected source or choose another evidence type."}</p></div>}
-            {items?.map(hit => <button key={hit.key} className="recall-hit" aria-pressed={position?.key === hit.key}
+            {items?.map(hit => <button type="button" key={hit.key} className="recall-hit" data-evidence-key={hit.key} aria-pressed={position?.key === hit.key}
               onClick={() => setTrail([{ key: hit.key, offset: 0 }])}>
+              <span className="recall-hit-heading"><strong>{hit.kind === "command" ? commandLabel(hit.title) : hit.title}</strong>
+                <ChevronRight aria-hidden="true" /></span>
               <small>{[hit.kind, provider(hit.source), !project && hit.project_id && label(hit.project_id), when(hit.timestamp_ms)].filter(Boolean).join(" · ")}</small>
-              <strong>{hit.kind === "command" ? commandLabel(hit.title) : hit.title}</strong>
               {matchLabel(hit) && <small>{matchLabel(hit)}</small>}
-              <span>{excerpt(hit)}</span>
+              <span className="recall-hit-excerpt">{excerpt(hit)}</span>
               {hit.matched_by && <small>{hit.matched_by} match{hit.occurrences > 1 && ` · ${hit.occurrences} identical occurrences`}</small>}
             </button>)}
             {page?.action === "browse" && (offset > 0 || page.next_offset != null) && <div className="recall-pages">

@@ -89,12 +89,22 @@ export interface RecoveryOverview {
   snapshots: Snapshot[];
 }
 
+export interface SnapshotFile {
+  path: string;
+  preview: Preview;
+}
+
 export const recoveryClient = {
   overview: (serverId: string) => invoke<RecoveryOverview>("recovery_overview", { serverId }),
   preview: (libraryPath: string, policy: Policy) => invoke<Preview>("recovery_preview", { libraryPath, policy }),
   publish: (serverId: string, libraryPath: string, policy: Policy, reviewedHash: string, base: string | null) =>
     invoke<Snapshot>("recovery_publish", { serverId, libraryPath, policy, reviewedHash, base }),
   restore: (serverId: string, snapshot: string) => invoke<{ library: SavedLibrary; preview: Preview }>("recovery_restore", { serverId, snapshot }),
+  exportLocal: (libraryPath: string, policy: Policy, reviewedHash: string) =>
+    invoke<SnapshotFile | null>("recovery_export_local", { libraryPath, policy, reviewedHash }),
+  verifyLocal: () => invoke<SnapshotFile | null>("recovery_verify_local"),
+  cancelLocal: (digest: string) => invoke<void>("recovery_cancel_local", { digest }),
+  restoreLocal: (digest: string) => invoke<{ library: SavedLibrary; preview: Preview }>("recovery_restore_local", { digest }),
   libraries: () => invoke<SavedLibrary[]>("recovery_libraries"),
   open: (id: string, libraryPath: string) => invoke<null>("recovery_open", { id, libraryPath }),
 };

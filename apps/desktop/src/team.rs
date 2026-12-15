@@ -8,7 +8,7 @@ use rusty_knowledge::journal::{
 };
 use tauri::State;
 
-use super::{CommandResult, DesktopState};
+use super::{CommandResult, DesktopState, run_blocking, workspace_browser};
 
 async fn work<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T> + Send + 'static,
@@ -73,6 +73,57 @@ pub(super) async fn team_saved() -> CommandResult<Option<Grant>> {
         Ok(Journal::open_read_only(&dir)?
             .team_client()?
             .map(|c| c.destination().grant.clone()))
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct BrowserWorkspace {
+    origin: String,
+    workspace: String,
+    grant_id: String,
+}
+
+fn browser_workspace(dir: &std::path::Path) -> Result<Option<BrowserWorkspace>> {
+    if !dir.join("journal.sqlite").try_exists()? {
+        return Ok(None);
+    }
+    let journal = Journal::open_read_only(dir)?;
+    Ok(journal.team_client()?.map(|c| {
+        let destination = c.destination();
+        BrowserWorkspace {
+            origin: destination.origin.clone(),
+            workspace: destination.grant.workspace_id.clone(),
+            grant_id: destination.grant.grant_id.clone(),
+        }
+    }))
+}
+
+/// Never creates a profile or requests authentication to display a saved URL.
+#[tauri::command]
+pub(super) async fn team_browser_workspace() -> CommandResult<Option<BrowserWorkspace>> {
+    work(|| browser_workspace(&Journal::default_directory()?)).await
+}
+
+#[tauri::command]
+pub(super) fn team_review_browser_origin(origin: String) -> CommandResult<String> {
+    https::canonical_origin(&origin).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(super) async fn team_open_in_browser(
+    origin: String,
+    grant_id: Option<String>,
+) -> CommandResult<()> {
+    run_blocking(move || {
+        if let Some(grant_id) = grant_id {
+            ensure!(
+                browser_workspace(&Journal::default_directory()?)?
+                    .is_some_and(|known| known.grant_id == grant_id && known.origin == origin),
+                "The saved Shared connection changed. Review the current workspace."
+            );
+        }
+        workspace_browser::open(&origin)
     })
     .await
 }
@@ -155,4 +206,37 @@ pub(super) async fn team_prepare_evidence(
         .ok_or_else(|| TeamDenied.into())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_entry_does_not_create_an_owner_or_team_profile() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("not-started");
+        assert!(browser_workspace(&profile)?.is_none());
+        assert!(!profile.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn browser_review_rejects_non_https_or_credential_bearing_urls() {
+        for invalid in [
+            "http://knowledge.example.org",
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+            "https://alice:secret@knowledge.example.org",
+            "https://knowledge.example.org/path?key=secret",
+            "https://knowledge.example.org#unreviewed",
+        ] {
+            let error = team_review_browser_origin(invalid.into()).unwrap_err();
+            assert!(!error.contains("secret"));
+        }
+        assert_eq!(
+            team_review_browser_origin(" https://WORKSPACE.example.org:443/ ".into()).unwrap(),
+            "https://workspace.example.org"
+        );
+    }
 }

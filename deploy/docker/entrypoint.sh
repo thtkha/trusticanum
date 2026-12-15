@@ -49,7 +49,41 @@ fi
     { echo "Existing volume is incomplete or bound to another workspace" >&2; exit 1; }
 openssl verify -verify_ip 127.0.0.1 -CAfile state/ca.pem state/server.pem >/dev/null
 args=(server serve --listen "$address:$port" --cert state/server.pem --key state/server.key)
+# Account sign-in and the static site are independent. Treat unrecognized
+# switches as configuration errors rather than silently opening a service.
+flag() {
+    case $1 in
+        true) return 0 ;;
+        false) return 1 ;;
+        *) echo "Use true or false for $2" >&2; exit 2 ;;
+    esac
+}
 if [[ -n ${TRUSTICANUM_WEB_ORIGIN:-} ]]; then
-    args+=(--web-root /usr/share/trusticanum/web --web-origin "$TRUSTICANUM_WEB_ORIGIN")
+    args+=(--web-origin "$TRUSTICANUM_WEB_ORIGIN")
+    if [[ -z ${TRUSTICANUM_OIDC_ISSUER:-} ]] || flag "${TRUSTICANUM_SERVE_WEB:-false}" TRUSTICANUM_SERVE_WEB; then
+        args+=(--web-root /usr/share/trusticanum/web)
+    fi
+fi
+if [[ -n ${TRUSTICANUM_OIDC_ISSUER:-} ]]; then
+    : "${TRUSTICANUM_WEB_ORIGIN:?Set a trusted HTTPS origin}"
+    : "${TRUSTICANUM_OIDC_CLIENT_ID:?Set the OIDC client ID}"
+    args+=(--oidc-issuer "$TRUSTICANUM_OIDC_ISSUER" --oidc-client-id "$TRUSTICANUM_OIDC_CLIENT_ID"
+           --oidc-name "${TRUSTICANUM_OIDC_NAME:-Single sign-on}")
+    identity=/run/trusticanum-identity
+    if ! flag "${TRUSTICANUM_OIDC_PUBLIC_CLIENT:-false}" TRUSTICANUM_OIDC_PUBLIC_CLIENT; then
+        args+=(--oidc-secret-file "$identity/client.secret")
+    fi
+    if [[ -e "$identity/issuer-ca.pem" ]]; then args+=(--oidc-ca "$identity/issuer-ca.pem"); fi
+    if flag "${TRUSTICANUM_OIDC_SECRET_POST:-false}" TRUSTICANUM_OIDC_SECRET_POST; then args+=(--oidc-secret-post); fi
+    if flag "${TRUSTICANUM_OIDC_ALLOW_SIGNUP:-false}" TRUSTICANUM_OIDC_ALLOW_SIGNUP; then args+=(--oidc-allow-signup); fi
+    if flag "${TRUSTICANUM_OIDC_ADMIN_API:-false}" TRUSTICANUM_OIDC_ADMIN_API; then args+=(--oidc-admin-api); fi
+    if [[ -n ${TRUSTICANUM_OIDC_GROUPS_CLAIM:-} ]]; then args+=(--oidc-groups-claim "$TRUSTICANUM_OIDC_GROUPS_CLAIM"); fi
+    if [[ -n ${TRUSTICANUM_OIDC_ALLOWED_GROUP:-} ]]; then args+=(--oidc-allowed-group "$TRUSTICANUM_OIDC_ALLOWED_GROUP"); fi
+    if [[ -n ${TRUSTICANUM_OIDC_BOOTSTRAP_SUBJECT:-} ]]; then args+=("--oidc-bootstrap-subject=$TRUSTICANUM_OIDC_BOOTSTRAP_SUBJECT"); fi
+    read -r -a scopes <<<"${TRUSTICANUM_OIDC_SCOPES:-}"
+    for scope in "${scopes[@]}"; do args+=(--oidc-scope "$scope"); done
+fi
+if flag "${TRUSTICANUM_BACKUP_ENABLED:-false}" TRUSTICANUM_BACKUP_ENABLED; then
+    args+=(--backup-to /srv/trusticanum-backup --backup-interval "${TRUSTICANUM_BACKUP_INTERVAL:-3600}")
 fi
 exec trusticanum "${args[@]}"

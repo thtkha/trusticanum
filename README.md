@@ -2,9 +2,11 @@
 
 A headless engineering journal and document workspace for developers and agents. Keep the failed test, the correction and the reason a decision changed, even when no commit was made. Recover confirmed history from another computer without having the old checkout or asking the assistant to write a summary.
 
-[Illustrated feature guide (PDF, 4 pages)](docs/trusticanum-features.pdf) · Follow a failed rollout from the first command to a handoff on another machine.
+[Illustrated guide to the RC.3 core workflow (PDF, 4 pages)](docs/trusticanum-features.pdf) · Follow a failed rollout from the first command to a handoff on another machine.
 
-## Start headless · 1.0.0-rc.3
+**Using the app?** [Illustrated workspace quickstart (PDF, 7 pages)](docs/trusticanum-workspace-quickstart.pdf) · [Desktop walkthrough](docs/desktop-workflows.md) · [Sign in, use a private notebook and share a reviewed copy](docs/accounts.md#first-day-on-a-team) · [Manage people, projects, devices and backups](docs/accounts.md#manage-a-team-without-the-server-shell).
+
+## Start headless · 1.0.0-rc.5
 
 **Release candidate, not stable.** Upgrade a copy before moving live data. [How to verify an upgrade, a new machine and a restore](docs/release-checks.md) · [Human and agent action checks](docs/release-checks.md#human-and-agent-action-checks).
 
@@ -43,9 +45,11 @@ Without an assistant, run `trusticanum journal run -- cargo test` from an approv
 
 ## Share one project with a person or agent
 
-**Do not pair a teammate as an owner device.** Owner devices can read across the owner's workspace. Issue a [one-project team invitation](docs/shared-projects.md) instead. A reader sees only the copies and records shared with that project. An editor can contribute without gaining access to anyone's personal journal.
+**Do not pair a teammate as an owner device.** Owner devices can read across the owner's workspace. For a regular teammate, use a [persistent project role](docs/accounts.md#who-can-do-what) on an account-enabled server. For a guest or agent, issue a [one-project invitation](docs/shared-projects.md). A reader sees only the copies and records shared with that project. An editor can contribute without gaining access to anyone's personal journal.
 
-Start with `trusticanum team join URL`, then `team status` and `team list`. A named agent uses `team mcp --grant ID`; writes require both an editor grant and `--allow-writes`. The desktop's **Shared** view uses the same service. An [optional web client](docs/shared-projects.md#5-desktop-and-optional-web-client) gives a colleague access without installing the desktop. The server stays API-only unless explicitly configured.
+**With single sign-on**, open the workspace URL. Start in **My workspace**, then use **Review & share a copy** to publish selected text to a project. A session can expire without ending your membership. In **My devices**, get a code for one desktop or CLI project. **Administration** is available only to designated administrators when the operator explicitly enables it. [Configure a generic OIDC provider and the optional web console](docs/accounts.md#enable-accounts). No sign-in is required for local work.
+
+**With a device invitation**, start with `trusticanum team join URL`, then `team status` and `team list`. A named agent uses `team mcp --grant ID`; writes require both an editor grant and `--allow-writes`. The desktop's **Shared** view uses the same service. An [optional web client](docs/shared-projects.md#5-desktop-and-optional-web-client) gives a colleague access without installing the desktop. The server stays API-only unless explicitly configured.
 
 Copy the exact `shared:` citation from an open version. Another member can paste it into Shared search, or an agent can use `read_shared` with `include_current: true`, to distinguish the saved explanation from the decision in effect now. A citation never grants access.
 
@@ -73,7 +77,7 @@ Editing a linked file in place can leave an earlier version unavailable in the l
 
 ## Check what another device can see
 
-Run `trusticanum handoff` inside a linked project on a paired HTTPS client, or choose **Projects → Overview → Check handoff**. A confirmed command does not mean your decision was published. Even equal record counts can hide a correction. The check compares current decisions and iterations with the reviewed workspace publication, reports pending activity and backup ranges separately, and changes nothing. Open both versions side by side to see what differs.
+Run `trusticanum handoff` inside a linked project on a paired HTTPS client, or open the project on desktop and choose **Overview → Handoff → Check handoff**. The tab appears when the desktop has a paired HTTPS connection. A confirmed command does not mean your decision was published. Even equal record counts can hide a correction. The check compares current decisions and iterations with the reviewed workspace publication, reports pending activity and backup ranges separately, and changes nothing. Open both versions side by side to see what differs.
 
 An agent on the author's machine can use `check_handoff` only with the explicit `recall mcp --project PROJECT_ID --allow-handoff` launcher. [How to check a handoff, interpret differences, and verify from a separate reader](docs/recall.md#check-a-handoff-before-leaving-a-project).
 
@@ -99,7 +103,7 @@ Read an original failure, decision version, iteration, document section or Git r
 
 ## Start the desktop workspace
 
-Install the [Tauri 2 system prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, plus Node.js and Rust.
+Install the [Tauri 2 system prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, plus Rust and a recent Node.js (22.13 or newer).
 
 On an up-to-date Arch Linux system, install `webkit2gtk-4.1` with `sudo pacman -S --needed webkit2gtk-4.1`. This package supplies both libraries Cargo checks. Verify that `pkg-config --modversion webkit2gtk-4.1 javascriptcoregtk-4.1` prints two versions before building.
 
@@ -113,15 +117,17 @@ cargo run --manifest-path apps/desktop/Cargo.toml --locked
 
 The app opens its document workspace on first launch and stores the library index and settings in app data. On Linux the default is `${XDG_DATA_HOME:-$HOME/.local/share}/org.rustyknowledge.workspace/library`. Set `TRUSTICANUM_LIBRARY=/absolute/path` when launching to open a specific existing library. The storage identifier is unchanged so existing workspaces reopen in place. The former `RUSTY_KNOWLEDGE_LIBRARY` variable remains a fallback.
 
-**Evidence** next to document search (or **Ctrl+K**) searches this device or a paired HTTPS workspace. Select a project or search across all projects, then follow citations without closing an unfinished document. **History** opens directly on the timeline. Use the gear beside it for **Activity settings**. In **Projects**, choose **Record activity** on the overview or context menu. Review the folder and destination before enabling it. An ordinary project does not enable recording. Setting up Codex or Claude Code uses the helper bundled in the AppImage; no separate CLI installation is needed. A development build without the helper provides the CLI alternative. Each assistant still controls hook trust. Importing an earlier session is a separate, reviewed action.
+Use **Documents**, **Projects**, **Evidence**, **History**, and **Shared** in the workspace navigation. **Workspace help** lists shortcuts. Press **/** outside an editor to focus the library or project file search; press **Ctrl+K** (or **Cmd+K**) to open **Evidence** for activity, decisions and source passages on this device or a paired HTTPS workspace. **History** opens the local timeline. From **Evidence**, **History**, or **Shared**, the top-left arrow returns to the open document or project view without saving or discarding a local draft.
+
+Use the gear for **Activity settings**, or open **Settings** from **History**. To approve recording for a project, choose **Overview → Activity → Record activity…** and review the folder and destination. Linking a folder does not enable recording. Under **Assistant integrations**, set up Codex or Claude Code with the helper bundled in the AppImage; a development build without the helper shows the CLI alternative. Each assistant still controls hook trust. Importing an earlier session is a separate, reviewed action.
 
 Use **Workspace connection** to enter a URL and one-time code, or open advanced options for SSH. **Browse only** reads online with no automatic transfer. After pairing, if the local library has no documents, choose **Browse workspace** to open the server catalog without restoring a library. **Receive only** recovers activity without publishing. **Library & recovery** shows which snapshots the most recent backup covers. Restore to a new library, inspect it and choose **Open this library**; you can return to the original. Unlinking stops delivery. Archiving moves a project out of the active list and retires its direct recording permission. Neither deletes history.
 
 In **Documents**, select a collection to expand its files directly in the sidebar. **Unfiled** shows documents that belong to no collection and expands independently. The folder button toggles grouping by directory. Use the plus button to create a collection, and **Add to collection** in a document's Details to file it.
 
-1. In **Add knowledge**, choose **Register files** or **Register paths** to add existing PDFs, Markdown, plain text, or HTML in place. The **Directories** view groups the registered documents by their actual parent path. Use **Refresh registered file** if the file changed or **Relink registered file** if it moved.
-2. Open a PDF and a Markdown note, then use **Toggle split view** to see them side by side.
-3. Use the **Source**, **Preview**, or **Side by side** icons in the Markdown reader. Edit paragraphs, headings, and list text directly in Preview for the current version of a workspace note. Use Side by side to edit Markdown on the left and see the draft rendered on the right. Select **Save** (Ctrl+S or Cmd+S) to create a new searchable version. Linked originals and earlier versions open read-only.
+1. In **Add knowledge**, choose **Register files** or **Register paths** to add existing PDFs, Markdown, plain text, or HTML in place. The **Browse directories** button groups registered documents by parent path. In **Document details**, use **Refresh file** if the file changed or **Relink file** if it moved.
+2. Open a PDF and a Markdown note, then use **Toggle split view** to see them together. When the reading area is narrow, the panes stack.
+3. Use the **Source**, **Preview**, or **Side by side** icons in the Markdown reader. Edit paragraphs, headings, and list text directly in Preview for the current version of a workspace note. In Side by side, edit Markdown in the source pane and see the draft in the preview pane. With more than one heading, **On this page** in **Document details** jumps to a heading in the rendered view. Select **Save** (Ctrl+S or Cmd+S) to create a new searchable version. Linked originals and earlier versions open read-only.
 4. Search the library and select a result to open its source in the reader.
 
 Markdown preview renders inline `$…$` and display `$$…$$` equations offline. The desktop uses the Rust [math-core](https://github.com/tmke8/math-core) library to convert supported LaTeX math to MathML. Unrecognized or incomplete formulas stay visible as source.
@@ -134,25 +140,25 @@ Open **Highlights** or **Drawings and notes** in Details to jump to a saved mark
 
 With a PDF and an editable Markdown note open side by side, use **Cite page** in the PDF toolbar or **Send to note** next to a saved highlight in Details. Sending a highlight adds its quote, optional comment, and citation to the note draft. Click a citation in the rendered note to reopen the captured PDF version and page. **Remove citation** clears that occurrence from the draft. Save to refresh the paper's **Backlinks** in Details. Earlier versions preserve the citations they originally contained.
 
-Drag the thin pane borders to resize the unified workspace sidebar, Details, and the document split. You can also focus a divider and resize it with the arrow keys. The app restores open tabs, PDF pages, pane widths, and split layout for each library. Save note edits before closing the app.
+Use **Toggle sidebar** in the top bar to give the reader more room. At smaller widths, **Toggle details** opens a dismissible drawer instead of keeping a panel beside the document. Drag the thin dividers to resize the sidebar, the docked details panel, or the document split. You can also focus a divider and use the arrow keys. The app restores open library tabs, PDF pages, pane widths, and split layout. Save note edits before closing the app.
 
-Click the sun or moon icon in the top bar to switch between light and dark. The app remembers your choice across launches.
+Click the sun or moon icon to switch between light and dark. The app remembers your choice across launches.
 
 DOI lookup uses Crossref. The desktop app can download individual open-access PDFs from the [documented PLOS publisher endpoint](https://api.plos.org/text-and-data-mining.html) for supported journals. Other records and unavailable downloads appear as metadata-only. Imported PDFs, notes, and keyword search are available offline.
 
 ## Record and recover project decisions
 
-Open **Projects** in the sidebar. Use **New project** to choose a working directory first, then confirm the project details. Select a project name in the sidebar to open it. Use its **Overview** folder actions to open or change the directory, or link a directory to an older project.
+Open **Projects** in the workspace navigation. Use **New project** to choose a working directory first, then confirm the project details. Select a project name in the sidebar to open it. In **Overview**, use **Records** for decisions and iterations, **Files** for registered documents and linked working folders, **Activity** for recording and history, or **Handoff** on a paired HTTPS connection.
 
-Open a project to browse its linked folder in the sidebar. Indexable files are highlighted in the tree. Open one to read it, use its right-click **Add to collection** menu, or drag it onto a collection in the sidebar. These actions register the file in place when needed. Other UTF-8 files open in a read-only text preview with offline syntax coloring for recognized languages. Binary and other non-UTF-8 files show a notice. Use **Register files** or **Attach registered file** to include documents elsewhere. Search in a selected project covers its registered files. **Overview** stays beside the document tabs while a project is open. **Documents** opens the whole library.
+Open a project to browse its linked folder in the sidebar. Indexable files are highlighted in the tree. Open one to read it, use its right-click **Add to collection** menu, or drag it onto a collection in the sidebar. These actions register the file in place when needed. Other UTF-8 files open in a read-only text preview with offline syntax coloring for recognized languages. Binary and other non-UTF-8 files show a notice. In **Files**, use **Register files** or expand **Add by path or from your library → Attach registered file** to include documents elsewhere. Search in a selected project covers its registered files. **Overview** stays beside the document tabs while a project is open. **Documents** opens the whole library.
 
 Switch between **Documents** and **Projects** to return to the tabs, reader positions, search, and drafts you left in each view. Drag the horizontal lines between **Projects**, **Working folder**, and **Collections** to give a section more space. You can also focus a divider and press Up or Down. The app remembers the section sizes.
 
-Right-click a project and choose **Archive project** to keep its decisions and history; the collapsed Archived group offers **History** and **Restore**. **Remove project** is different: it deletes that library's project records, not its working folder, documents or independent activity timeline. Removing a document clears its workspace copies, versions and annotations, not the original registered file. Neither action edits previously published snapshots.
+Open the project's **…** actions menu or right-click its name and choose **Archive project…** to keep its decisions and history. **Archived projects** offers **History** and **Restore**; restoring a project does not re-enable recording. **Remove project** is different: it deletes that library's project records, not its working folder, documents or independent activity timeline. Removing a document clears its workspace copies, versions and annotations, not the original registered file. Neither action edits previously published snapshots.
 
-Add a decision or iteration as you work. Choose whether the rationale was recorded at the time, reported later, inferred from evidence, or is unknown. Add the date of the change when available. An edit creates a new record version. An accepted decision can supersede an earlier one.
+In **Records**, choose **New decision** or **New iteration** as you work. Say whether the rationale was recorded at the time, reported later, inferred from evidence, or is unknown. Add the date of the change when available. An edit creates a new record version. An accepted decision can supersede an earlier one.
 
-With Git installed, a project that opens at a Git working tree root can use that repository for evidence immediately. For a project whose working directory has no repository, choose **Link Git repository** to use an existing local working tree elsewhere. In a decision or iteration form, use **Pin Git evidence** to attach a commit, with an optional file and line range. **Open pinned Git evidence** reads the commit from its original repository. Issue and PR URLs can go in ordinary references. Projects support documents and other evidence independently of Git.
+With Git installed, a project that opens at a Git working tree root can use that repository for evidence immediately. For a project whose working directory has no repository, choose **Files → Git repositories → Link Git repository** to use an existing local working tree elsewhere. In a decision or iteration form, use **Pin Git evidence** to attach a commit, with an optional file and line range. **Open pinned Git evidence** reads the commit from its original repository. Issue and PR URLs can go in ordinary references. Projects support documents and other evidence independently of Git.
 
 Use **Find context** with a code path or a question about a behavior. Add a recorded revision when you need historical context. The same records and versioned evidence are available from MCP. Choose **Refresh projects** to load records written by another client.
 

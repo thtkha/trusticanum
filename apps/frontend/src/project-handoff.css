@@ -1,120 +1,118 @@
-.project-handoff {
-  display: grid;
-  min-width: 0;
-  gap: 7px;
-}
-
+.project-handoff { display: grid; min-width: 0; gap: 16px; }
 .handoff-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 8px 12px;
+  min-width: 0;
 }
-
-.handoff-heading > h2 {
-  margin-inline-end: auto;
-  font-size: 15px;
+.handoff-target {
+  justify-content: space-between;
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
 }
+.handoff-target > div { min-width: 0; }
+.handoff-target h3, .handoff-report h3 { font-size: 15px; font-weight: 600; }
+.handoff-heading > h2 { margin-inline-end: auto; font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
 
 .handoff-report {
   display: grid;
-  gap: 9px;
+  gap: 13px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--panel);
+  padding-block: 3px 14px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-
 .handoff-report[hidden], .handoff-guidance:empty { display: none; }
 .handoff-meta { min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.handoff-report > section { border-top: 1px solid var(--border); padding-top: 8px; }
-.handoff-report h3 { margin-bottom: 4px; font-size: 13px; }
-.handoff-report .button { justify-self: start; padding: 4px 8px; font-size: 12px; }
+.handoff-meta strong { color: var(--ink); font-weight: 600; }
+.handoff-report > section { display: grid; gap: 7px; padding-block-start: 13px; border-block-start: 1px solid var(--border); }
+.handoff-report .button { justify-self: start; }
 
-.handoff-totals, .handoff-counts {
-  display: grid;
-  gap: 5px 12px;
-}
+.handoff-totals, .handoff-counts { display: grid; gap: 12px; min-width: 0; }
 .handoff-totals { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 .handoff-totals > section {
   min-width: 0;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--paper);
+  padding-block: 10px 12px;
+  border-block: 1px solid var(--border);
 }
-.handoff-counts { grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr)); margin-block: 0 3px; }
+.handoff-totals > section h3 { margin-block-end: 8px; }
+.handoff-counts { grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr)); margin: 0 0 4px; }
 .handoff-counts dt { font-size: 12px; color: var(--muted); }
-.handoff-counts dd { font-weight: 650; }
+.handoff-counts dd { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .handoff-counts dd, .handoff-differences dd { margin: 0; }
 
 .handoff-warning {
-  padding: 5px 7px;
-  border-inline-start: 2px solid var(--error-border);
-  background: var(--error-surface);
-  color: var(--error);
+  display: flex;
+  align-items: start;
+  gap: 9px;
+  max-width: 78ch;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--warning-bg, var(--error-surface));
+  color: var(--warning, var(--error));
 }
-
-.handoff-differences {
-  display: grid;
-  gap: 4px;
-  margin-block: 5px 0;
-  padding-inline-start: 0;
-  list-style: none;
-}
+.handoff-warning svg { flex: none; width: 16px; height: 16px; margin-block-start: 1px; }
+.handoff-differences { display: grid; gap: 0; margin: 1px 0 0; padding: 0; list-style: none; }
 .handoff-differences li {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--list);
+  padding: 11px 0;
+  border-block-end: 1px solid var(--border);
 }
+.handoff-differences li > strong { font-size: 14px; font-weight: 600; }
 .handoff-pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 7px;
-  margin: 6px 0 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 7px 0 0;
   color: var(--muted);
   font-size: 12px;
 }
-.handoff-pair > div {
-  min-width: 0;
-  border-top: 1px solid var(--border);
-  padding-block-start: 5px;
-}
-.handoff-pair > div > dt { color: var(--ink); font-weight: 600; }
-.handoff-pair > div > dd > code { font-size: 11px; user-select: all; }
+.handoff-pair > div { min-width: 0; padding: 8px 10px; background: var(--panel); }
+.handoff-pair > div > dt { color: var(--ink); font-size: 13px; font-weight: 600; }
+.handoff-pair > div > dd > code { font-size: 12px; user-select: all; overflow-wrap: anywhere; }
 .handoff-reading {
-  margin-block-start: 6px;
+  margin-block-start: 7px;
+  padding: 9px;
   background: var(--paper);
   color: var(--ink);
-  font-size: 13px;
-  line-height: 1.5;
-  max-height: 48vh;
   overflow: auto;
-  padding: 8px;
-  border-radius: 4px;
+  max-block-size: 48vh;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .handoff-reading .recall-record { margin: 0; }
 .handoff-reading .recall-record dt { margin-block: 8px 0; }
 .handoff-reading .original-record { margin-block-start: 9px; font-size: 12px; }
-.handoff-reading .original-record summary { cursor: pointer; color: var(--accent-deep); }
-.handoff-guidance { margin: 0; padding-inline-start: 18px; }
+.handoff-reading .original-record summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: 4px;
+  min-height: 26px;
+  cursor: pointer;
+  color: var(--accent-deep);
+  list-style: none;
+}
+.handoff-reading .original-record summary svg { width: 13px; height: 13px; }
+.handoff-reading .original-record[open] summary svg { transform: rotate(90deg); }
+.handoff-guidance { max-width: 77ch; margin: 0; padding-inline-start: 18px; }
 
-.handoff-version { min-width: 0; margin-block: 4px; }
-.handoff-version .button { padding: 3px 6px; font-size: 11px; }
+.handoff-version { min-width: 0; margin-block: 5px 1px; }
+.handoff-version .button { min-height: 29px; padding: 3px 8px; font-size: 12px; }
 .handoff-version pre {
   max-block-size: 15rem;
   overflow: auto;
-  margin-block: 3px;
-  padding: 5px 7px;
+  margin-block: 4px;
+  padding: 7px;
   background: var(--input);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@container project (max-width: 620px) {
+  .handoff-pair { grid-template-columns: minmax(0, 1fr); }
 }

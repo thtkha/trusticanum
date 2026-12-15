@@ -38,7 +38,8 @@ export function ContextMenu({ label, anchor, groups, onClose }: {
     element.style.top = `${Math.max(4, Math.min(anchor.y, window.innerHeight - element.offsetHeight - 4))}px`;
     (element.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? element).focus({ preventScroll: true });
     const dismissOutside = (event: PointerEvent) => {
-      if (!element.contains(event.target as Node)) onClose();
+      if (!element.contains(event.target as Node) &&
+        !(anchor.trigger.getAttribute("aria-expanded") === "true" && anchor.trigger.contains(event.target as Node))) onClose();
     };
     window.addEventListener("pointerdown", dismissOutside);
     window.addEventListener("resize", onClose);

@@ -1,6 +1,6 @@
 [package]
 name = "trusticanum-desktop"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.5"
 edition = "2024"
 publish = false
 

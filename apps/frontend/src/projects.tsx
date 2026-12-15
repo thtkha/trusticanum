@@ -1,5 +1,8 @@
-import { Activity, Archive, ArchiveRestore, ChevronLeft, ChevronRight, FileText, FolderKanban, FolderOpen, GitBranch, History, Link2, Plus, Search, Square, Trash2, Unlink2, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Activity, Archive, ArchiveRestore, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
+  FileText, FolderKanban, FolderOpen, GitBranch, History, Link2, ListFilter, MoreHorizontal, Plus, Search,
+  Square, Trash2, Unlink2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent,
+  type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   client, explain, type Document, type Project, type ProjectRecord, type RecordCapture, type RecordInput, type RecordKind, type RecordStatus,
@@ -25,6 +28,13 @@ const captureLabels: Record<RecordCapture, string> = {
 type Selection = { id: string; version: string | null };
 type Criteria = { query: string; revision: string | null };
 type Draft = { kind: RecordKind; record?: ProjectRecord };
+type ProjectPage = "records" | "files" | "activity" | "handoff";
+const projectPages = [
+  { id: "records", label: "Records", icon: BookOpen },
+  { id: "files", label: "Files", icon: FolderOpen },
+  { id: "activity", label: "Activity", icon: Activity },
+  { id: "handoff", label: "Handoff", icon: ClipboardCheck },
+] as const;
 
 function handoffDestination(status: JournalStatus | undefined): HandoffDestination | undefined {
   if (status?.delivery !== "connected" || !status.server_id || !status.remote_host?.startsWith("https://")) return;
@@ -77,6 +87,7 @@ export function Projects({ activeProjectId, navigationContainer, projectsRevisio
   const [archiveReview, setArchiveReview] = useState<{ project: Project; origin: HTMLButtonElement }>();
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveFeedback, setArchiveFeedback] = useState<{ text: string; error?: boolean }>();
+  const projectLabelId = useId();
   const archiveListId = useId();
   const archiveToggle = useRef<HTMLButtonElement>(null);
   const archiveRevision = useRef(0);
@@ -264,17 +275,22 @@ export function Projects({ activeProjectId, navigationContainer, projectsRevisio
         role={archiveFeedback.error ? "alert" : "status"}>{archiveFeedback.text}</p>}
       {!projects && !error && <p className="project-navigation-message" role="status">Loading projects…</p>}
       {!!activeProjects?.length && <ul className="project-list">
-        {activeProjects.map(item => <li key={item.id}>
+        {activeProjects.map(item => <li key={item.id} className="project-navigation-row">
           <button type="button" className="project-navigation-item" aria-current={item.id === activeProjectId ? "true" : undefined}
             data-project-id={item.id}
-            aria-label={`Open project ${item.title}`} title={item.working_directory ?? undefined} onClick={() => onProjectOpen(item)}
+            aria-label={`Open project ${item.title}`} aria-describedby={`${projectLabelId}-${item.id}`}
+            title={item.working_directory ?? undefined} onClick={() => onProjectOpen(item)}
             {...contextMenuTrigger(anchor => setProjectMenu({ project: item, anchor }))}>
             <FolderOpen aria-hidden />
-            <span>
-              <strong>{item.title}</strong>
-              <small>{projectFolders(item).length > 1 ? `${projectFolders(item).length} working folders` : projectFolders(item)[0] ?? "No folder linked"}</small>
-            </span>
+            <strong>{item.title}</strong>
           </button>
+          <small className="project-navigation-path" id={`${projectLabelId}-${item.id}`}>{projectFolderLabel(item)}</small>
+          <button type="button" className="icon-btn project-navigation-menu" aria-label={`Actions for ${item.title}`}
+            aria-haspopup="menu" title={`Actions for ${item.title}`}
+            onClick={event => {
+              const { right, bottom } = event.currentTarget.getBoundingClientRect();
+              setProjectMenu({ project: item, anchor: { trigger: event.currentTarget, x: right, y: bottom } });
+            }}><MoreHorizontal aria-hidden="true" /></button>
         </li>)}
       </ul>}
       {activeProjects?.length === 0 && <p className="small-empty">{archivedProjects.length ? "No active projects." : "No projects yet."}</p>}
@@ -328,21 +344,31 @@ export function Projects({ activeProjectId, navigationContainer, projectsRevisio
         { items: [{ label: "Remove project", icon: <Trash2 />, danger: true, select: () => onRemoveProject(projectMenu.project) }] },
       ]} />}
     <section className="projects-workspace" aria-label={project ? "Project overview" : "Projects"} hidden={!visible}>
-      {project ? <>
-        <header className="project-toolbar"><h1>{project.title}</h1></header>
-        <div className="projects-scroll">
-          <ProjectDetail key={project.id} project={project} refresh={refresh} projectsRevision={projectsRevision} handoff={handoff}
-            onFolderChange={(directory, action) => changeFolder(project, directory, action).then(() => {})} {...detailProps}
-            activityPanel={<ProjectActivity project={project} status={activity} statusError={activityError}
-              actionError={actionError?.project === project.id ? actionError.message : ""} busy={activityBusy}
-              onReview={(folder, origin) => reviewProject(project, folder, origin)} onStop={folder => void stopProject(project, folder)}
-              onOpen={onOpenActivity} onSetupCodex={onSetupCodex} />} />
+      {project ? <ProjectDetail key={project.id} project={project} refresh={refresh} projectsRevision={projectsRevision} handoff={handoff}
+        onFolderChange={(directory, action) => changeFolder(project, directory, action).then(() => {})} {...detailProps}
+        activityPanel={<ProjectActivity project={project} status={activity} statusError={activityError}
+          actionError={actionError?.project === project.id ? actionError.message : ""} busy={activityBusy}
+          onReview={(folder, origin) => reviewProject(project, folder, origin)} onStop={folder => void stopProject(project, folder)}
+          onOpen={onOpenActivity} onSetupCodex={onSetupCodex} />} />
+        : <div className="project-selection-prompt">
+          <FolderKanban aria-hidden="true" />
+          <h1>{activeProjects?.length === 0 && !archivedProjects.length ? "Start a project" : "Projects"}</h1>
+          <p>{!projects && !error ? "Loading projects…"
+            : activeProjects?.length === 0 && !archivedProjects.length
+              ? "Link a folder you already use. Its files stay in place, and recording stays off until you approve it."
+              : activeProjects?.length === 0 ? "Start a new project or restore one from the archive."
+                : "Open a project from the sidebar to read its records or browse its working folders."}</p>
+          {activeProjects?.length === 0 && <div className="project-actions">
+            <button type="button" className="button button-primary" disabled={choosingFolder} onClick={() => void chooseNewProjectFolder()}>
+              <FolderOpen aria-hidden="true" /> {choosingFolder ? "Choosing folder…" : "Choose a working folder"}
+            </button>
+            {!!archivedProjects.length && <button type="button" className="button button-outline" onClick={() => {
+              setArchivedOpen(true);
+              archiveToggle.current?.focus();
+            }}>Show archived projects</button>}
+          </div>}
         </div>
-      </> : <p className="project-selection-prompt">
-        {activeProjects?.length === 0 && !archivedProjects.length ? "Choose New project to link a working folder."
-          : activeProjects?.length === 0 ? "Restore an archived project or start a new one."
-          : "Choose a project from the sidebar."}
-      </p>}
+      }
     </section>
     {newProjectDirectory !== undefined && navigationContainer && <ProjectForm initialDirectory={newProjectDirectory}
       onUseExisting={async (project, folder) => {
@@ -400,13 +426,13 @@ function ProjectActivity(props: ProjectActivityProps) {
   const folders = projectFolders(project);
   const multiple = folders.length > 1;
   return <section className="project-activity" aria-label="Project activity" data-project-id={project.id}>
-    {multiple && <div className="project-activity-header">
-      <div className="project-activity-heading"><Activity aria-hidden="true" /><h2>Activity</h2></div>
-      <button type="button" className="button button-outline" disabled={!status || !!statusError}
+    <div className="project-view-heading">
+      <div><h2>Activity</h2><p className="project-intro">Review recording permission and open the activity already captured for this project.</p></div>
+      {multiple && <button type="button" className="button button-outline" disabled={!status || !!statusError}
         onClick={event => onOpen(projectHistoryScope(project, undefined), event.currentTarget)}>
         <History aria-hidden="true" /> View project history
-      </button>
-    </div>}
+      </button>}
+    </div>
     {statusError || actionError ? <p className="project-error" role="alert">{actionError || statusError}</p> : null}
     {(folders.length ? folders : [undefined]).map(folder =>
       <FolderRecording key={folder ?? ""} {...props} folder={folder} multiple={multiple} />)}
@@ -428,12 +454,13 @@ function FolderRecording({ project, status, statusError, busy, onOpen, onReview,
         : scope.kind === "manual" ? "This folder already has a separate approval. Manage it under Advanced folder permissions in Activity settings."
           : scope.kind === "overlap" ? `A subfolder already has its own approval: ${scope.route.path}. Approvals cannot overlap.` : "";
 
-  return <div className={multiple ? "project-activity-folder" : undefined}>
+  return <div className="project-activity-folder">
     <div className="project-activity-header">
       <div className="project-activity-heading">
-        {multiple ? <code title={folder}>{folder}</code> : <><Activity aria-hidden="true" /><h2>Activity</h2></>}
+        {multiple ? <><FolderOpen aria-hidden="true" /><code title={folder}>{folder}</code></> : <strong>Recording</strong>}
         <span className="project-activity-state" data-tone={statusError ? "caution" : state?.tone} role="status">
-          {statusError ? "Unavailable" : multiple && state?.label === "Last recorded" ? "Recording enabled" : state?.label ?? "Checking…"}
+          {statusError ? "Unavailable" : scope?.kind === "excluded" ? "Excluded" : scope?.kind === "unlinked" ? "No folder linked"
+            : multiple && state?.label === "Last recorded" ? "Recording enabled" : state?.label ?? "Checking…"}
           {!multiple && recordedAt && <> <time dateTime={recordedAt.toISOString()}>{recordedTime.format(recordedAt)}</time></>}
         </span>
       </div>
@@ -452,6 +479,7 @@ function FolderRecording({ project, status, statusError, busy, onOpen, onReview,
       </div>
     </div>
     {block && <p>{block}</p>}
+    {folder && scope?.kind === "off" && <p>Recording is off. Review what will be captured and where it will go before allowing it.</p>}
     {state?.label === "Setup needed" && <p>Recording is allowed for this folder. Set up an assistant once for this device to start capturing its activity.</p>}
     {state?.label === "Waiting for first activity" && <p>Start a new session in an approved folder with an enabled assistant. The status changes when activity is recorded.</p>}
     {status && scope && state?.label !== "Off" && <p className="project-activity-destination"><ActivityDestination status={status} />
@@ -481,13 +509,22 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
   const [query, setQuery] = useState("");
   const [revision, setRevision] = useState("");
   const [criteria, setCriteria] = useState<Criteria>();
+  const [view, setView] = useState<ProjectPage>("records");
   const [missing, setMissing] = useState(false);
   const [selected, setSelected] = useState<Selection>();
   const [detail, setDetail] = useState<{ record: ProjectRecord; versions: ProjectRecord[] }>();
   const [draft, setDraft] = useState<Draft>();
+  const [recordFeedback, setRecordFeedback] = useState("");
   const [repositories, setRepositories] = useState<{ projectId: string; folderKey: string; items: GitRepository[] }>();
   const [linkOpen, setLinkOpen] = useState(false);
   const [showGit, setShowGit] = useState<string>();
+  const viewId = useId();
+  const pages = projectPages.filter(item => item.id !== "handoff" || handoff);
+  const activeView = view === "handoff" && !handoff ? "records" : view;
+  const scroll = useRef<HTMLDivElement>(null);
+  const viewScroll = useRef<Partial<Record<ProjectPage, number>>>({});
+  const recordRegion = useRef<HTMLElement>(null);
+  const restoreVersionFocus = useRef(false);
   const folders = projectFolders(project);
   const folderKey = JSON.stringify(folders);
   const availableRepositories = repositories?.projectId === projectId && repositories.folderKey === folderKey
@@ -495,6 +532,11 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
   const linked = availableRepositories ?? [];
   const localRepositories = linked.filter(repository => repository.working_directory === true);
   const otherRepositories = linked.filter(repository => repository.working_directory !== true);
+  const longBrief = project.brief.length > 220 || project.brief.split("\n", 4).length > 2;
+
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = viewScroll.current[activeView] ?? 0;
+  }, [activeView]);
 
   useEffect(() => {
     if (!visible || !projectId) return;
@@ -528,6 +570,8 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
           setSelected(current => result.records.some(record => record.id === current?.id
             && record.version_id === current.version) ? current
             : { id: result.records[0].id, version: result.records[0].version_id });
+        } else if (result.records[0]) {
+          setSelected(current => current ?? { id: result.records[0].id, version: null });
         }
       }
     }).catch(error => { if (active) setListError(explain(error)); });
@@ -548,9 +592,23 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
     return () => { active = false; };
   }, [visible, projectId, selected, refresh, recordRefresh]);
 
+  useEffect(() => {
+    if (!restoreVersionFocus.current || (!detail && !detailError)) return;
+    restoreVersionFocus.current = false;
+    if (!visible || activeView !== "records" || document.activeElement !== document.body) return;
+    const metadata = recordRegion.current?.querySelector<HTMLDetailsElement>(".project-record-metadata");
+    if (metadata) metadata.open = true;
+    recordRegion.current?.querySelector<HTMLElement>("[data-record-focus]")?.focus({ preventScroll: true });
+  }, [detail, detailError, visible, activeView]);
+
   function selectRecord(id: string, version: string | null = null) {
     setDetail(undefined);
     setSelected({ id, version });
+  }
+
+  function editRecord(next: Draft) {
+    setRecordFeedback("");
+    setDraft(next);
   }
 
   function clearSearch() {
@@ -573,73 +631,160 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
     setCriteria({ query: query.trim(), revision: revision.trim() || null });
   }
 
+  function chooseView(page: ProjectPage) {
+    if (activeView === page) return;
+    if (scroll.current) viewScroll.current[activeView] = scroll.current.scrollTop;
+    setView(page);
+  }
+
+  function tabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const next = event.key === "Home" ? 0 : event.key === "End" ? pages.length - 1
+      : event.key === "ArrowRight" ? (index + 1) % pages.length
+        : event.key === "ArrowLeft" ? (index + pages.length - 1) % pages.length : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    chooseView(pages[next].id);
+    buttons?.[next].focus({ preventScroll: true });
+  }
+
+  const showingRecords = Boolean(selected || detail || records?.length || (!criteria && offset > 0));
   return <>
-    {error && <p className="project-error" role="alert">{error}</p>}
-    {project.brief && <p className="project-summary project-text">{project.brief}</p>}
-    {activityPanel}
-    <ProjectFiles project={project} visible={visible} revision={projectFilesRevision}
-      localRepositories={localRepositories}
-      refresh={refresh + recordRefresh} onFolderChange={onFolderChange} onRegister={() => onRegisterFiles(project)}
-      onRegisterPaths={onRegisterPaths} onOpenDocument={document => onOpenDocument(document, project)} onDocumentMenu={onDocumentMenu}
-      onFilesChanged={onProjectFilesChanged} />
-    <div className="project-history-actions">
-      <div className="project-actions">
-        <button type="button" className="button button-outline" onClick={() => setDraft({ kind: "decision" })}><Plus /> New decision</button>
-        <button type="button" className="button button-outline" onClick={() => setDraft({ kind: "iteration" })}><Plus /> New iteration</button>
-        {(!folders.length || availableRepositories !== undefined) && !localRepositories.length &&
-          <button type="button" className="button button-outline" onClick={() => setLinkOpen(true)}><GitBranch /> Link Git repository</button>}
+    <header className="project-toolbar">
+      <div className="project-identity">
+        <h1>{project.title}</h1>
+        {project.brief && !longBrief && <p className="project-summary project-text">{project.brief}</p>}
       </div>
-      {otherRepositories.length > 0 && <details className="project-git-repositories">
-        <summary>Linked repositories ({otherRepositories.length})</summary>
-        <ul>{otherRepositories.map(repo => <li key={repo.id}><code>{repo.path}</code></li>)}</ul>
-      </details>}
-      {handoff && <Suspense fallback={null}>
-        <ProjectHandoff key={JSON.stringify([handoff.server, handoff.workspace, handoff.origin, handoff.canPublish])}
-          project={project.id} destination={handoff} revision={`${refresh}:${projectsRevision}:${recordRefresh}`} />
-      </Suspense>}
-    </div>
-    <form className="project-search" role="search" aria-label="Project context" onSubmit={submitSearch}>
-      <label>
-        <span>Find context</span>
-        <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Code path, issue, or behavior" />
-      </label>
-      <label>
-        <span>Revision (optional)</span>
-        <input value={revision} onChange={event => setRevision(event.target.value)} placeholder="Commit or release" />
-      </label>
-      <button type="submit" className="button button-primary"><Search /> Find context</button>
-      {criteria && <button type="button" className="icon-btn" aria-label="Clear project search" title="Clear project search" onClick={clearSearch}><X /></button>}
-    </form>
-    <div className="project-records">
-      <section aria-label={criteria ? "Context results" : "Project history"}>
-        <h2>{criteria ? "Context results" : "Project history"}</h2>
-        {listError && <p className="project-error" role="alert">{listError}</p>}
-        {!records && !listError && <p role="status">Loading records…</p>}
-        {records?.length === 0 && <p className="project-empty">{criteria ? "No recorded rationale or evidence matched." : "No decisions or iterations recorded yet."}</p>}
-        {missing && !!records?.length && <p className="project-empty">The records contain no matching rationale.</p>}
-        <ul className="project-record-list">
-          {records?.map(record => <li key={record.version_id}>
-            <button type="button" className="project-record-item" aria-pressed={selected?.id === record.id
-              && (selected.version === null || selected.version === record.version_id)}
-              onClick={() => selectRecord(record.id, criteria ? record.version_id : null)}>
-              <strong>{record.title}</strong>
-              <span>{recordKindLabels[record.kind]} · {statusLabels[record.status]}{record.revision ? ` · ${record.revision}` : ""}</span>
-            </button>
-          </li>)}
-        </ul>
-        {!criteria && records && (offset > 0 || records.length === pageSize) && <div className="project-pagination">
-          <button type="button" className="icon-btn" aria-label="Previous records" disabled={offset === 0} onClick={() => setOffset(value => value - pageSize)}><ChevronLeft /></button>
-          <span>Page {offset / pageSize + 1}</span>
-          <button type="button" className="icon-btn" aria-label="Next records" disabled={records.length < pageSize} onClick={() => setOffset(value => value + pageSize)}><ChevronRight /></button>
+      <div className="project-tabs" role="tablist" aria-label="Project sections">
+        {pages.map(({ id, label, icon: Icon }, index) => <button key={id} type="button"
+          id={`${viewId}-${id}-tab`} role="tab" aria-selected={activeView === id} aria-controls={`${viewId}-${id}`}
+          tabIndex={activeView === id ? 0 : -1} onClick={() => chooseView(id)} onKeyDown={event => tabKey(event, index)}>
+          <Icon aria-hidden="true" /><span>{label}</span>
+        </button>)}
+      </div>
+    </header>
+    <div className="projects-scroll" ref={scroll}>
+      <section className="project-view" id={`${viewId}-records`} role="tabpanel"
+        aria-labelledby={`${viewId}-records-tab`} hidden={activeView !== "records"}>
+        {longBrief && <details className="project-brief project-record-metadata">
+          <summary><ChevronRight aria-hidden="true" /> Project brief</summary>
+          <p className="project-text">{project.brief}</p>
+        </details>}
+        <div className="project-view-heading">
+          <div>
+            <h2>Project history</h2>
+            <p className="project-intro">Decisions, iterations and the evidence behind them.</p>
+          </div>
+          <div className="project-actions">
+            <button type="button" className="button button-outline" onClick={() => editRecord({ kind: "iteration" })}><Plus /> New iteration</button>
+            <button type="button" className="button button-primary" onClick={() => editRecord({ kind: "decision" })}><Plus /> New decision</button>
+          </div>
+        </div>
+        {recordFeedback && <p className="project-save-feedback" role="status">{recordFeedback}</p>}
+        <form className="project-search" role="search" aria-label="Project context" onSubmit={submitSearch}>
+          <label>
+            <span>Find context</span>
+            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Code path, issue, or behavior" />
+          </label>
+          <button type="submit" className="button button-outline"><Search /> Find context</button>
+          {criteria && <button type="button" className="icon-btn" aria-label="Clear project search" title="Clear project search" onClick={clearSearch}><X /></button>}
+          <details className="project-search-filter">
+            <summary><ListFilter aria-hidden="true" /><span>{revision ? `Revision: ${revision}` : "Filter by revision"}</span><ChevronDown aria-hidden="true" /></summary>
+            <label>
+              <span>Revision (optional)</span>
+              <input value={revision} onChange={event => setRevision(event.target.value)} placeholder="Commit or release" />
+            </label>
+          </details>
+        </form>
+        {criteria && records && !listError && <p className="project-search-status" role="status">
+          {criteria.query ? <>Search: <strong>{criteria.query}</strong></> : "Search by revision"}
+          {criteria.revision && <> · Revision: <code>{criteria.revision}</code></>}
+        </p>}
+        {listError && <div className="project-list-empty">
+          <p className="project-error" role="alert">{listError}</p>
+          <button type="button" className="button button-outline" onClick={() => setRecordRefresh(value => value + 1)}>Retry records</button>
+        </div>}
+        {!records && !listError && <p className="project-loading" role="status">Loading records…</p>}
+        {records?.length === 0 && !showingRecords && <div className="project-list-empty">
+          {criteria ? <Search aria-hidden="true" /> : <BookOpen aria-hidden="true" />}
+          <h3>{criteria ? "No matching records" : "No decisions or iterations recorded yet."}</h3>
+          <p>{criteria ? "Try a different query or remove the revision filter." : "Record what changed and why. Add references to the files, evidence or earlier decisions that support it."}</p>
+          {criteria && <button type="button" className="button button-outline" onClick={clearSearch}>Clear search</button>}
+        </div>}
+        {showingRecords && <div className="project-records">
+          <section className="project-record-index" aria-label={criteria ? "Context results" : "Project records"}>
+            <h3>{criteria ? "Context results" : "Records"}</h3>
+            {records?.length === 0 && <p className="project-empty">No records on this page.</p>}
+            {missing && <p className="project-empty">The records contain no matching rationale.</p>}
+            <ul className="project-record-list">
+              {records?.map(record => <li key={record.version_id}>
+                <button type="button" className="project-record-item" aria-pressed={selected?.id === record.id
+                  && (selected.version === null || selected.version === record.version_id)}
+                  onClick={() => selectRecord(record.id, criteria ? record.version_id : null)}>
+                  <FileText aria-hidden="true" />
+                  <span><strong>{record.title}</strong>
+                    <small>{recordKindLabels[record.kind]} · {statusLabels[record.status]}{record.revision ? ` · ${record.revision}` : ""}</small>
+                  </span>
+                </button>
+              </li>)}
+            </ul>
+            {!criteria && records && (offset > 0 || records.length === pageSize) && <div className="project-pagination">
+              <button type="button" className="icon-btn" aria-label="Previous records" disabled={offset === 0} onClick={() => setOffset(value => value - pageSize)}><ChevronLeft /></button>
+              <span>Page {offset / pageSize + 1}</span>
+              <button type="button" className="icon-btn" aria-label="Next records" disabled={records.length < pageSize} onClick={() => setOffset(value => value + pageSize)}><ChevronRight /></button>
+            </div>}
+          </section>
+          <section ref={recordRegion} className="project-record-detail" aria-label="Record details">
+            {detailError && <div>
+              <p className="project-error" role="alert">{detailError}</p>
+              {selected && <button type="button" data-record-focus className="button button-outline" onClick={() => selectRecord(selected.id, selected.version)}>Retry record</button>}
+            </div>}
+            {!detail && !detailError && <p className="project-empty" role={selected ? "status" : undefined}>
+              {selected ? "Loading record…" : "Select a record to see its rationale and evidence."}</p>}
+            {detail && <RecordDetail record={detail.record} versions={detail.versions} selectedVersion={selected?.version}
+              onVersion={version => {
+                restoreVersionFocus.current = true;
+                selectRecord(detail.record.id, version);
+              }} onOpenRecord={selectRecord} onOpenPdf={onOpenPdf} onOpenGit={setShowGit}
+              onEdit={() => editRecord({ kind: detail.record.kind, record: detail.record })} />}
+          </section>
         </div>}
       </section>
-      <section className="project-record-detail" aria-label="Record details">
-        {detailError && <p className="project-error" role="alert">{detailError}</p>}
-        {!detail && !detailError && <p className="project-empty">{selected ? "Loading record…" : "Select a record to see its rationale and evidence."}</p>}
-        {detail && <RecordDetail record={detail.record} versions={detail.versions} selectedVersion={selected?.version}
-          onVersion={version => selectRecord(detail.record.id, version)} onOpenRecord={selectRecord} onOpenPdf={onOpenPdf} onOpenGit={setShowGit}
-          onEdit={() => setDraft({ kind: detail.record.kind, record: detail.record })} />}
+      <section className="project-view" id={`${viewId}-files`} role="tabpanel"
+        aria-labelledby={`${viewId}-files-tab`} hidden={activeView !== "files"}>
+        <div className="project-view-heading"><div>
+          <h2>Project files</h2><p className="project-intro">Working folders show what’s on disk. Registered files show what’s in the library for this project.</p>
+        </div></div>
+        <ProjectFiles project={project} visible={visible && activeView === "files"} revision={projectFilesRevision}
+          localRepositories={localRepositories} refresh={refresh + recordRefresh} onFolderChange={onFolderChange}
+          onRegister={() => onRegisterFiles(project)} onRegisterPaths={onRegisterPaths}
+          onOpenDocument={document => onOpenDocument(document, project)} onDocumentMenu={onDocumentMenu}
+          onFilesChanged={onProjectFilesChanged} />
+        {(error || otherRepositories.length > 0 || ((!folders.length || availableRepositories !== undefined) && !localRepositories.length)) &&
+          <section className="project-file-section" aria-label="Git repositories">
+            <div className="project-files-heading"><h3>Git repositories</h3>
+              {(!folders.length || availableRepositories !== undefined) && !localRepositories.length &&
+                <button type="button" className="button button-outline" onClick={() => setLinkOpen(true)}><GitBranch /> Link Git repository</button>}
+            </div>
+            {error && <p className="project-error" role="alert">{error}</p>}
+            {otherRepositories.length > 0 && <ul className="project-git-repositories">
+              {otherRepositories.map(repo => <li key={repo.id}><GitBranch aria-hidden="true" /><code>{repo.path}</code></li>)}
+            </ul>}
+            {!error && otherRepositories.length === 0 && <p className="project-empty">Optional. Link a repository to retain specific commits or source lines as evidence.</p>}
+          </section>}
       </section>
+      <section className="project-view" id={`${viewId}-activity`} role="tabpanel"
+        aria-labelledby={`${viewId}-activity-tab`} hidden={activeView !== "activity"}>{activityPanel}</section>
+      {handoff && <section className="project-view" id={`${viewId}-handoff`} role="tabpanel"
+        aria-labelledby={`${viewId}-handoff-tab`} hidden={activeView !== "handoff"}>
+        <div className="project-view-heading"><div>
+          <h2>Handoff</h2><p className="project-intro">Compare this project with the workspace before someone else takes over.</p>
+        </div></div>
+        <Suspense fallback={<p role="status">Loading handoff tools…</p>}>
+          <ProjectHandoff key={JSON.stringify([handoff.server, handoff.workspace, handoff.origin, handoff.canPublish])}
+            project={project.id} destination={handoff} revision={`${refresh}:${projectsRevision}:${recordRefresh}`} />
+        </Suspense>
+      </section>}
     </div>
     {linkOpen && <ProjectDialog label="Link Git repository" submitLabel="Link repository" onCancel={() => setLinkOpen(false)}
       onSubmit={async data => {
@@ -654,6 +799,7 @@ function ProjectDetail({ project, visible, refresh, projectsRevision, projectFil
       onCancel={() => setDraft(undefined)}
       onSave={async (input, actor) => {
         const created = await client.recordProject(project.id, draft.kind, input, actor);
+        setRecordFeedback(draft.record ? "New version saved." : `${recordKindLabels[draft.kind]} saved.`);
         setDraft(undefined);
         clearSearch();
         selectRecord(created.id);
@@ -703,10 +849,55 @@ function ProjectFiles({ project, visible, revision, refresh, localRepositories, 
     void action().catch(reason => setError(explain(reason)));
   }
 
-  return <section className="project-files" aria-label="Registered files">
-    <div className="project-folders">
+  return <div className="project-files">
+    {(error || loadingError) && <p className="project-error" role="alert">{error || loadingError}</p>}
+    <section className="project-file-section" aria-label="Registered files">
       <div className="project-files-heading">
-        <h3>Working folders{folders.length ? <span> {folders.length}</span> : ""}</h3>
+        <h3>Registered files{documents ? <span> {documents.length}</span> : ""}</h3>
+        <button type="button" className="button button-primary" disabled={registering} onClick={() => act(async () => {
+          setRegistering(true);
+          try { await onRegister(); } finally { setRegistering(false); }
+        })}><Plus aria-hidden="true" /> {registering ? "Registering…" : "Register files"}</button>
+      </div>
+      {!documents && !loadingError && <p className="project-empty" role="status">Loading registered files…</p>}
+      {documents?.length === 0 && <p className="project-empty">{folders.length
+        ? "Open a supported file in the folder tree to register it."
+        : "Register files or attach documents already in your workspace."}</p>}
+      {!!documents?.length && <ul className="project-file-list">
+        {documents.map(document => {
+          const memberRoot = folders.find(folder => relativePath(document.source_path, folder) !== null);
+          const relative = relativePath(document.source_path, memberRoot ?? null);
+          const description = folders.length > 1 && relative !== null && memberRoot
+            ? `${folderTitle(memberRoot)}/${relative}` : relative ?? document.source_path ?? "Workspace document";
+          const detachLabel = `Remove ${document.title} from project`;
+          return <li key={document.id}>
+            <button type="button" className="project-file" title={document.source_path ?? document.title}
+              onClick={() => onOpenDocument(document)} {...contextMenuTrigger(anchor => onDocumentMenu(document, anchor))}>
+              <FileText aria-hidden />
+              <span><strong>{document.title}</strong><small>{description}</small></span>
+            </button>
+            {relative === null && <button type="button" className="icon-btn" aria-label={detachLabel} title={detachLabel}
+              onClick={() => act(async () => {
+                await client.setProjectDocument(project.id, document.id, false);
+                onFilesChanged();
+              })}><Unlink2 aria-hidden="true" /></button>}
+          </li>;
+        })}
+      </ul>}
+      <details className="project-file-options">
+        <summary><ChevronRight aria-hidden="true" /> Add by path or from your library</summary>
+        <div className="project-actions">
+          <button type="button" className="button button-outline" disabled={!documents}
+            onClick={() => setAttachOpen(true)}><Link2 aria-hidden="true" /> Attach registered file</button>
+          <button type="button" className="button button-outline" disabled={registering} onClick={onRegisterPaths}>
+            Register paths
+          </button>
+        </div>
+      </details>
+    </section>
+    <section className="project-file-section project-folders" aria-label="Working folders">
+      <div className="project-files-heading">
+        <h3>Working folders <span>{folders.length}</span></h3>
         <button type="button" className="button button-outline" onClick={() => setDirectoryDialog("link")}>
           <Plus /> {folders.length ? "Link another folder" : "Link folder"}
         </button>
@@ -729,47 +920,7 @@ function ProjectFiles({ project, visible, revision, refresh, localRepositories, 
             onClick={() => setUnlinkFolder(folder)}><Unlink2 /></button>
         </div>
       </div>)}
-    </div>
-    <div className="project-files-heading">
-      <h3>Registered files{documents?.length ? <span> {documents.length}</span> : ""}</h3>
-      <div className="project-actions">
-        <button type="button" className="button button-outline" disabled={!documents}
-          onClick={() => setAttachOpen(true)}><Link2 /> Attach registered file</button>
-        <button type="button" className="button button-outline" disabled={registering} onClick={onRegisterPaths}>
-          Register paths
-        </button>
-        <button type="button" className="button button-primary" disabled={registering} onClick={() => act(async () => {
-          setRegistering(true);
-          try { await onRegister(); } finally { setRegistering(false); }
-        })}><Plus /> Register files</button>
-      </div>
-    </div>
-    {(error || loadingError) && <p className="project-error" role="alert">{error || loadingError}</p>}
-    {!documents && !loadingError && <p className="project-empty" role="status">Loading registered files…</p>}
-    {documents?.length === 0 && <p className="project-empty">{folders.length
-      ? "Open a supported file in the folder tree to register it."
-      : "Register files or attach documents already in your workspace."}</p>}
-    {!!documents?.length && <ul className="project-file-list">
-      {documents.map(document => {
-        const memberRoot = folders.find(folder => relativePath(document.source_path, folder) !== null);
-        const relative = relativePath(document.source_path, memberRoot ?? null);
-        const description = folders.length > 1 && relative !== null && memberRoot
-          ? `${folderTitle(memberRoot)}/${relative}` : relative ?? document.source_path ?? "Workspace document";
-        const detachLabel = `Remove ${document.title} from project`;
-        return <li key={document.id}>
-          <button type="button" className="project-file" title={document.source_path ?? document.title}
-            onClick={() => onOpenDocument(document)} {...contextMenuTrigger(anchor => onDocumentMenu(document, anchor))}>
-            <FileText aria-hidden />
-            <span><strong>{document.title}</strong><small>{description}</small></span>
-          </button>
-          {relative === null && <button type="button" className="icon-btn" aria-label={detachLabel} title={detachLabel}
-            onClick={() => act(async () => {
-              await client.setProjectDocument(project.id, document.id, false);
-              onFilesChanged();
-            })}><Unlink2 /></button>}
-        </li>;
-      })}
-    </ul>}
+    </section>
     {directoryDialog && <DirectoryDialog directory={directoryDialog === "replace" ? project.working_directory : null}
       onCancel={() => setDirectoryDialog(undefined)} onSave={async path => {
       await onFolderChange(path, directoryDialog);
@@ -789,7 +940,7 @@ function ProjectFiles({ project, visible, revision, refresh, localRepositories, 
         setAttachOpen(false);
         onFilesChanged();
       }} />}
-  </section>;
+  </div>;
 }
 
 function relativePath(path: string | null, root: string | null): string | null {
@@ -844,36 +995,54 @@ function RecordDetail({ record, versions, selectedVersion, onVersion, onEdit, on
   onOpenGit: (reference: string) => void;
 }) {
   const current = record.version_id === versions[0]?.version_id;
+  const date = new Date(record.created_at);
   return <>
     <div className="project-detail-heading">
       <div>
         <h2>{record.title}</h2>
-        <p>{recordKindLabels[record.kind]} · {statusLabels[record.status]} · {record.actor} · {record.created_at}</p>
+        <p className="project-record-byline"><span>{recordKindLabels[record.kind]}</span>
+          <strong className="project-record-state" data-status={record.status}>{statusLabels[record.status]}</strong>
+          <span>{record.actor}</span>
+          {Number.isFinite(date.getTime()) ? <time dateTime={record.created_at} title={record.created_at}>{recordedTime.format(date)}</time> : <span>{record.created_at}</span>}
+        </p>
       </div>
       {current && <button type="button" className="button button-outline" onClick={onEdit}>Edit record</button>}
     </div>
-    <label className="project-detail-version">
-      <span>Record version</span>
-      <select value={selectedVersion ?? ""} onChange={event => onVersion(event.target.value || null)}>
-        <option value="">Current</option>
-        {versions.map(version => <option value={version.version_id} key={version.version_id}>
-          {version.revision ? `${version.revision} · ` : ""}{version.version_id.slice(0, 10)} · {version.actor}
-        </option>)}
-      </select>
-    </label>
-    <p className="project-meta">Record ID <code>{record.id}</code></p>
-    <p className="project-meta">{captureLabels[record.capture ?? "unspecified"]}{record.occurred_on ? ` · ${record.occurred_on}` : ""}</p>
-    {record.revision && <p className="project-meta">Revision <code>{record.revision}</code></p>}
-    {record.supersedes && <p className="project-meta">Supersedes <button type="button" className="project-reference" onClick={() => onOpenRecord(record.supersedes!)}>{record.supersedes}</button></p>}
-    <div className="project-evidence">
+    {!current && <p className="project-version-notice"><History aria-hidden="true" /> You’re reading an earlier version.
+      <button type="button" className="project-reference" onClick={() => onVersion(null)}>Open current version</button>
+    </p>}
+    <div className="project-evidence project-evidence-lead">
       <h3>{record.kind === "decision" ? "Decision" : "What changed"}</h3>
       <p className="project-text">{record.summary}</p>
     </div>
-    {record.rationale && <div className="project-evidence"><h3>Rationale</h3><p className="project-text">{record.rationale}</p></div>}
-    <EvidenceList label="Alternatives" items={record.alternatives} onOpenPdf={onOpenPdf} />
+    {(record.rationale || record.capture === "rationale_unknown") && <div className="project-evidence">
+      <h3>Rationale</h3>
+      {record.capture && record.capture !== "unspecified" && <p className="project-rationale-origin">{captureLabels[record.capture]}</p>}
+      {record.rationale && <p className="project-text">{record.rationale}</p>}
+    </div>}
     <EvidenceList label="References" items={record.references} onOpenPdf={onOpenPdf} onOpenRecord={onOpenRecord} onOpenGit={onOpenGit} />
     <EvidenceList label="Verification" items={record.verification} onOpenPdf={onOpenPdf} />
     <EvidenceList label="Open work" items={record.open_work} onOpenPdf={onOpenPdf} />
+    <EvidenceList label="Alternatives" items={record.alternatives} onOpenPdf={onOpenPdf} />
+    <details className="project-record-metadata">
+      <summary><ChevronRight aria-hidden="true" /> Versions and record details <small>{versions.length} saved</small></summary>
+      <label className="project-detail-version">
+        <span>Record version</span>
+        <select data-record-focus value={selectedVersion ?? ""} onChange={event => onVersion(event.target.value || null)}>
+          <option value="">Current</option>
+          {versions.map(version => <option value={version.version_id} key={version.version_id}>
+            {version.revision ? `${version.revision} · ` : ""}{version.version_id.slice(0, 10)} · {version.actor}
+          </option>)}
+        </select>
+      </label>
+      <dl className="project-provenance">
+        <div><dt>Record ID</dt><dd><code>{record.id}</code></dd></div>
+        <div><dt>Evidence origin</dt><dd>{captureLabels[record.capture ?? "unspecified"]}{record.occurred_on ? ` · ${record.occurred_on}` : ""}</dd></div>
+        {record.revision && <div><dt>Revision</dt><dd><code>{record.revision}</code></dd></div>}
+        {record.supersedes && <div><dt>Supersedes</dt><dd><button type="button" className="project-reference"
+          onClick={() => onOpenRecord(record.supersedes!)}>{record.supersedes}</button></dd></div>}
+      </dl>
+    </details>
   </>;
 }
 
@@ -936,6 +1105,7 @@ function ProjectDialog({ label, submitLabel, submitDisabled = false, onCancel, o
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -943,7 +1113,7 @@ function ProjectDialog({ label, submitLabel, submitDisabled = false, onCancel, o
     modal?.showModal();
     return () => modal?.close();
   }, []);
-  return <dialog ref={ref} className="entry-dialog project-dialog" aria-label={label}
+  return <dialog ref={ref} className="entry-dialog project-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!saving) onCancel(); }}>
     <form onSubmit={event => {
       event.preventDefault();
@@ -952,7 +1122,7 @@ function ProjectDialog({ label, submitLabel, submitDisabled = false, onCancel, o
       setError("");
       onSubmit(new FormData(event.currentTarget)).catch(error => setError(explain(error))).finally(() => setSaving(false));
     }}>
-      <h2>{label}</h2>
+      <h2 id={titleId}>{label}</h2>
       <fieldset disabled={saving}>{children}</fieldset>
       {error && <p className="project-error" role="alert">{error}</p>}
       <div className="dialog-actions">
@@ -966,6 +1136,12 @@ function ProjectDialog({ label, submitLabel, submitDisabled = false, onCancel, o
 function folderTitle(path: string) {
   const separator = path.startsWith("/") ? /\// : /[/\\]/;
   return path.split(separator).filter(Boolean).at(-1)?.slice(0, 200) ?? "";
+}
+
+function projectFolderLabel(project: Project) {
+  const folders = projectFolders(project);
+  if (folders.length > 1) return `${folders.length} working folders`;
+  return folders[0] ? folderTitle(folders[0]) || folders[0] : "No folder linked";
 }
 
 function ProjectForm({ initialDirectory, onCancel, onSave, onUseExisting }: {
@@ -1011,7 +1187,7 @@ function ProjectForm({ initialDirectory, onCancel, onSave, onUseExisting }: {
     </div>}
     <label>Project title<input name="title" value={title} onChange={event => setTitle(event.target.value)} autoFocus required maxLength={200} /></label>
     <label>Project brief<textarea name="brief" rows={3} /></label>
-    <p className="project-empty">Linking the folder does not turn on recording. You can enable it from the project overview.</p>
+    <p className="project-empty">Linking the folder does not turn on recording. Review recording under Activity after you open the project.</p>
   </ProjectDialog>;
 }
 
@@ -1090,6 +1266,8 @@ function RecordForm({ draft, records, repositories, projectId, onCancel, onSave 
   const [status, setStatus] = useState<RecordStatus>(record?.status ?? "proposed");
   const [repositoryId, setRepositoryId] = useState("");
   const selectedRepository = repositories.find(repository => repository.id === repositoryId);
+  const [moreFields, setMoreFields] = useState(() => record ? [record.occurred_on, record.revision, record.supersedes,
+    record.alternatives.length, record.verification.length, record.open_work.length].some(Boolean) : false);
 
   async function submit(data: FormData) {
     const references = lines(data, "references");
@@ -1127,18 +1305,20 @@ function RecordForm({ draft, records, repositories, projectId, onCancel, onSave 
     <label>Title<input name="title" autoFocus required defaultValue={record?.title} maxLength={240} /></label>
     <label>{kind === "decision" ? "Decision" : "What changed"}<textarea name="summary" required rows={3} defaultValue={record?.summary} /></label>
     <div className="project-form-grid">
+      <label>Author<input name="actor" required defaultValue="Developer" /></label>
+      <label>Status<select value={status} onChange={event => setStatus(event.target.value as RecordStatus)}>
+        <option value="proposed">Proposed</option><option value="accepted">Accepted</option><option value="superseded">Superseded</option>
+      </select></label>
       <label>Evidence origin<select value={capture} onChange={event => setCapture(event.target.value as RecordCapture)}>
         {Object.entries(captureLabels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label>
-      <label>Date of change (optional)<input name="occurred_on" type="date" defaultValue={record?.occurred_on ?? ""} /></label>
     </div>
     <label>Rationale<textarea name="rationale" disabled={capture === "rationale_unknown"}
       required={kind === "decision" && status === "accepted" && capture !== "rationale_unknown"}
       rows={3} defaultValue={record?.rationale} /></label>
-    <label>Alternatives<textarea name="alternatives" rows={2} placeholder="One alternative per line" defaultValue={record?.alternatives.join("\n")} /></label>
     <label>References<textarea name="references" rows={2} placeholder="One code path, issue, PR, or citation per line" defaultValue={record?.references.join("\n")} /></label>
     {repositories.length > 0 && <details className="project-git-fields">
-      <summary>Pin Git evidence</summary>
+      <summary><ChevronRight aria-hidden="true" /> Pin Git evidence</summary>
       <label>Repository<select value={selectedRepository?.id ?? ""} onChange={event => setRepositoryId(event.target.value)}>
         <option value="">Choose a repository</option>
         {repositories.map(repository => <option value={repository.id} key={repository.id}>{repository.path}</option>)}
@@ -1152,16 +1332,17 @@ function RecordForm({ draft, records, repositories, projectId, onCancel, onSave 
         </div>
       </>}
     </details>}
-    <label>Verification<textarea name="verification" rows={2} placeholder="One test or evidence link per line" defaultValue={record?.verification.join("\n")} /></label>
-    <label>Open work<textarea name="open_work" rows={2} placeholder="One follow-up per line" defaultValue={record?.open_work.join("\n")} /></label>
-    <div className="project-form-grid">
-      <label>Author<input name="actor" required defaultValue="Developer" /></label>
-      <label>Status<select value={status} onChange={event => setStatus(event.target.value as RecordStatus)}>
-        <option value="proposed">Proposed</option><option value="accepted">Accepted</option><option value="superseded">Superseded</option>
-      </select></label>
-      <label>Revision<input name="revision" defaultValue={record?.revision ?? ""} placeholder="Commit or release" /></label>
-      <label>Supersedes<input name="supersedes" list="project-supersedes" defaultValue={record?.supersedes ?? ""} placeholder="Earlier record ID" /></label>
-    </div>
+    <details className="project-git-fields" open={moreFields} onToggle={event => setMoreFields(event.currentTarget.open)}>
+      <summary><ChevronRight aria-hidden="true" /> Alternatives, follow-ups and revision details</summary>
+      <div className="project-form-grid">
+        <label>Date of change (optional)<input name="occurred_on" type="date" defaultValue={record?.occurred_on ?? ""} /></label>
+        <label>Revision<input name="revision" defaultValue={record?.revision ?? ""} placeholder="Commit or release" /></label>
+        <label>Supersedes<input name="supersedes" list="project-supersedes" defaultValue={record?.supersedes ?? ""} placeholder="Earlier record ID" /></label>
+      </div>
+      <label>Alternatives<textarea name="alternatives" rows={2} placeholder="One alternative per line" defaultValue={record?.alternatives.join("\n")} /></label>
+      <label>Verification<textarea name="verification" rows={2} placeholder="One test or evidence link per line" defaultValue={record?.verification.join("\n")} /></label>
+      <label>Open work<textarea name="open_work" rows={2} placeholder="One follow-up per line" defaultValue={record?.open_work.join("\n")} /></label>
+    </details>
     <datalist id="project-supersedes">{records.filter(item => item.kind === kind && item.id !== record?.id).map(item =>
       <option key={item.version_id} value={item.id}>{item.title}</option>)}</datalist>
   </ProjectDialog>;

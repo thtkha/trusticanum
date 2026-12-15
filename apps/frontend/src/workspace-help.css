@@ -1,0 +1,47 @@
+.workspace-help {
+  width: min(94vw, 560px);
+  max-width: 100%;
+  max-height: min(90dvh, 795px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 40px var(--dialog-shadow);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.workspace-help[open] { display: flex; flex-direction: column; }
+.workspace-help::backdrop { background: var(--backdrop); }
+.workspace-help header { padding: 14px 18px 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--border); }
+.workspace-help h2 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.025em; }
+.workspace-help h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.workspace-help header button {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  min-height: 34px;
+  width: 34px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+}
+.workspace-help header button:hover:not(:disabled) { background: var(--soft); color: var(--ink); }
+.workspace-help header button svg { width: 19px; height: 19px; }
+.guide-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 24px; }
+.guide-body:focus-visible { outline-offset: -2px; }
+.workspace-help dl { margin: 0; display: grid; gap: 16px; color: var(--ink); }
+.workspace-help dt { font-weight: 600; }
+.workspace-help dd { margin: 2px 0 0; color: var(--muted); }
+.workspace-help section, .workspace-help footer { border-top: 1px solid var(--border); padding-top: 18px; margin-top: 21px; }
+.workspace-help .guide-keys { gap: 9px; margin-top: 14px; }
+.guide-keys > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.guide-keys kbd { font-size: 12px; font-weight: 500; border-radius: 4px; background: var(--panel); padding: 3px 6px; border: 1px solid var(--border); }
+.workspace-help footer { font-size: 13px; color: var(--muted); }
+.workspace-help details { margin-top: 10px; }
+.workspace-help summary { color: var(--accent); cursor: pointer; }
+.workspace-help pre { margin: 1em 0; font: 12px/1.6 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .guide-body { padding: 16px; } }

@@ -14,4 +14,19 @@
 }
 
 .note-surfaces-split > .markdown-preview { border-inline-start: 1px solid var(--border); }
-.note-view-actions, .markdown-view-options { display: flex; flex-wrap: wrap; gap: 5px; }
+.note-surfaces-split .note-input { white-space: pre-wrap; overflow-wrap: anywhere; }
+@container editor (max-width: 480px) {
+  .note-surfaces-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .note-surfaces-split > .markdown-preview { border-inline-start: 0; border-top: 1px solid var(--border); }
+}
+.markdown-view-options { display: flex; gap: 3px; }
+.note-editor { container: editor / inline-size; }
+@container editor (max-width: 430px) {
+  .note-editor .editor-tools { padding-inline: 8px; }
+  .note-editor .note-location { max-width: 100%; }
+  .note-editor .markdown-preview { padding: 18px; }
+  .note-editor .note-input { padding: 16px; font-size: 13px; }
+}
+@container editor (max-width: 300px) {
+  .note-editor .note-location h1 { display: none; }
+}

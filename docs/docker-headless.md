@@ -2,6 +2,8 @@
 
 Trusticanum serves an HTTPS API at **https://127.0.0.1:18443** by default. By default there is no web page. The [team browser client](#optional-browser-access) is opt-in. The CLI, desktop and MCP launcher run outside the container. This configuration is for clients on the Docker host; it does not mount repositories, home directories or the Docker socket.
 
+For routine team access without repeated invitation codes, see [OIDC sign-in and the administration console](accounts.md#docker-compose). The [identity overlay](../deploy/docker/compose.oidc.yaml), [site overlay](../deploy/docker/compose.web.yaml) and [independent backup overlay](../deploy/docker/compose.backup.yaml) are separate. See [account upgrade precautions](accounts.md#upgrade-and-recovery) before changing an existing volume.
+
 ## Build and start
 
 On a Linux host, use a local Docker Engine (28+) and Docker Compose with `--wait` and `!reset` support. Run the Bash examples from the root of the source tree. To build the Linux CLI, install Rust, a C/C++ toolchain, CMake, Clang and libclang. No desktop or separate model installation is required.
@@ -45,6 +47,8 @@ build_network=default
 Docker builds from the temporary directory, **not the source tree**, downloading the pinned Ubuntu base and installing OpenSSL. The loopback port belongs to the host; the default [Compose configuration](../deploy/docker/compose.yaml) forwards it to the container's separate network namespace. The Linux [host networking override](../deploy/docker/compose.host.yaml) instead shares the host's network namespace and binds the process directly to loopback. Prefer the default for better isolation.
 
 ## Optional browser access
+
+This example enables guest invitations only. For persistent sign-in, follow the [account setup](accounts.md#docker-compose) instead.
 
 The default configuration needs no web assets. To give a colleague access to **explicitly shared project records**, prepare the [three-file site](shared-projects.md#5-desktop-and-optional-web-client) of the same version. Verify its checksums and ensure the unprivileged container user can read the files. Do not mount the desktop bundle or a working tree. Set the directory before starting the service and keep the same Compose files on subsequent operations:
 
